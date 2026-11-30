@@ -1,7 +1,14 @@
+using System.Text;
 using System.Text.Json.Serialization;
 using System.Threading.RateLimiting;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
+using Microsoft.IdentityModel.Tokens;
 using Starter.Api.Data;
+using Starter.Api.Domain;
+using Starter.Api.Features.Auth;
 using Starter.Api.Features.Teams;
 using Starter.Api.Features.Todos;
 
@@ -18,6 +25,45 @@ builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddHttpContextAccessor();
 builder.Services.AddDbContext<AppDbContext>(options =>
     options.UseSqlite(builder.Configuration.GetConnectionString("Default")));
+// Users and roles in the database, with hashed passwords (PBKDF2) and lockout.
+builder.Services
+    .AddIdentityCore<AppUser>(o =>
+    {
+        // Length beats complexity rules (OWASP, NIST 800-63B): a long passphrase without digits is stronger
+        // than "Password1!", so we only require a length.
+        o.Password.RequiredLength = 12;
+        o.Password.RequireDigit = false;
+        o.Password.RequireLowercase = false;
+        o.Password.RequireUppercase = false;
+        o.Password.RequireNonAlphanumeric = false;
+        o.User.RequireUniqueEmail = true;
+        o.Lockout.MaxFailedAccessAttempts = 5;
+    })
+    .AddRoles<IdentityRole>()
+    .AddEntityFrameworkStores<AppDbContext>();
+
+// Tokens: TokenIssuer signs them at login, JwtBearer checks the signature and lifetime on every request.
+builder.Services.AddOptions<JwtOptions>().Bind(builder.Configuration.GetSection(JwtOptions.SectionName));
+builder.Services.AddSingleton<TokenIssuer>();
+builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer();
+builder.Services.AddOptions<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme)
+    .Configure<IOptions<JwtOptions>>((o, jwtOptions) =>
+    {
+        var jwt = jwtOptions.Value;
+        o.MapInboundClaims = false; // keep the names sub, role and team
+        o.TokenValidationParameters = new TokenValidationParameters
+        {
+            ValidIssuer = jwt.Issuer,
+            ValidAudience = jwt.Audience,
+            IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwt.Key)),
+            ValidateLifetime = true,
+            ClockSkew = TimeSpan.FromSeconds(30),
+            NameClaimType = "sub",
+            RoleClaimType = "role",
+        };
+    });
+builder.Services.AddAuthorization();
+
 builder.Services.AddScoped<TeamContext>();
 builder.Services.AddScoped<ITodoRepository, TodoRepository>();
 builder.Services.AddScoped<TodoService>();
@@ -71,6 +117,12 @@ using (var scope = app.Services.CreateScope())
 {
     // Good enough for a starter. A real project uses EF Core migrations instead.
     scope.ServiceProvider.GetRequiredService<AppDbContext>().Database.EnsureCreated();
+
+    // Local users for trying the app out. Never in production.
+    if (!app.Environment.IsProduction())
+    {
+        await UserSeed.ApplyAsync(scope.ServiceProvider, app.Configuration, app.Logger);
+    }
 }
 
 if (app.Environment.IsDevelopment())
@@ -89,6 +141,8 @@ if (app.Environment.IsDevelopment())
 
 app.UseCors(FrontendCorsPolicy);
 app.UseRateLimiter();
+app.UseAuthentication();
+app.UseAuthorization();
 app.MapControllers();
 app.MapGet("/health", () => Results.Ok(new { status = "ok" }));
 

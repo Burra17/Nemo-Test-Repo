@@ -100,6 +100,7 @@ public sealed class TodosApiTests : IClassFixture<TodosApiTests.ApiFactory>
         protected override void ConfigureWebHost(IWebHostBuilder builder)
         {
             builder.UseSetting("ConnectionStrings:Default", $"Data Source={_databasePath}");
+            builder.UseSetting("Jwt:Key", "test-key-only-for-tests-0123456789abcdef");
             builder.ConfigureTestServices(services => services.AddSingleton<TimeProvider>(Clock));
         }
 

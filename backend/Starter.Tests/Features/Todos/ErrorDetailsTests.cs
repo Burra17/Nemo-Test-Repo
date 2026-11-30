@@ -34,6 +34,7 @@ public sealed class ErrorDetailsTests(ErrorDetailsTests.ProductionFactory factor
         {
             builder.UseEnvironment("Production");
             builder.UseSetting("ConnectionStrings:Default", $"Data Source={_databasePath}");
+            builder.UseSetting("Jwt:Key", "test-key-only-for-tests-0123456789abcdef");
             builder.ConfigureTestServices(services => services.AddScoped<ITodoRepository, ThrowingTodoRepository>());
         }
 

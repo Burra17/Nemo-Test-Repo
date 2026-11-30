@@ -15,10 +15,12 @@ public static class TeamSeed
     public static void Apply(ModelBuilder modelBuilder)
     {
         modelBuilder.Entity<Team>().HasData(
-            new Team { Id = 1, Name = "Sälj", Slug = "salj" },
-            new Team { Id = 2, Name = "Ekonomi", Slug = "ekonomi" },
-            new Team { Id = 3, Name = "Support", Slug = "support" },
-            new Team { Id = 4, Name = "Utveckling", Slug = "utveckling" });
+            // Local invite codes. Easy to guess on purpose for the exercise: a real system uses random,
+            // single-use codes that expire.
+            new Team { Id = 1, Name = "Sälj", Slug = "salj", InviteCode = "SALJ-2026" },
+            new Team { Id = 2, Name = "Ekonomi", Slug = "ekonomi", InviteCode = "EKONOMI-2026" },
+            new Team { Id = 3, Name = "Support", Slug = "support", InviteCode = "SUPPORT-2026" },
+            new Team { Id = 4, Name = "Utveckling", Slug = "utveckling", InviteCode = "UTVECKLING-2026" });
 
         modelBuilder.Entity<Todo>().HasData(
             Todo(101, 1, "Ring tillbaka till Volvo om offerten", Priority.High, new DateOnly(2026, 12, 1)),

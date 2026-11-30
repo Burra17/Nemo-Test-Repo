@@ -12,4 +12,10 @@ public sealed class Team
 
     /// <summary>The identifier sent in the <c>X-Team</c> header, e.g. <c>ekonomi</c>.</summary>
     public string Slug { get; set; } = string.Empty;
+
+    /// <summary>
+    /// The code a new user enters when registering. The server decides the team from the code,
+    /// so nobody can pick a team themselves.
+    /// </summary>
+    public string InviteCode { get; set; } = string.Empty;
 }

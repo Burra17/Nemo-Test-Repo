@@ -1,10 +1,12 @@
+using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
 using Starter.Api.Domain;
 using Starter.Api.Features.Todos;
 
 namespace Starter.Api.Data;
 
-public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(options)
+/// <summary>Todos and teams as before, plus Identity's tables for users and roles.</summary>
+public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : IdentityDbContext<AppUser>(options)
 {
     public DbSet<Todo> Todos => Set<Todo>();
 
@@ -12,12 +14,23 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
+        // Identity's own tables (AspNetUsers, AspNetRoles, ...) are configured by the base class.
+        base.OnModelCreating(modelBuilder);
+
         modelBuilder.Entity<Team>(team =>
         {
             team.HasKey(t => t.Id);
             team.Property(t => t.Name).HasMaxLength(100).IsRequired();
             team.Property(t => t.Slug).HasMaxLength(50).IsRequired();
             team.HasIndex(t => t.Slug).IsUnique();
+            team.Property(t => t.InviteCode).HasMaxLength(50).IsRequired();
+            team.HasIndex(t => t.InviteCode).IsUnique();
+        });
+
+        modelBuilder.Entity<AppUser>(user =>
+        {
+            user.HasOne(u => u.Team).WithMany().HasForeignKey(u => u.TeamId).OnDelete(DeleteBehavior.Restrict);
+            user.HasIndex(u => u.TeamId);
         });
 
         modelBuilder.Entity<Todo>(todo =>
