@@ -1,6 +1,8 @@
 using System.Net;
+using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using Microsoft.IdentityModel.JsonWebTokens;
+using Microsoft.IdentityModel.Tokens;
 
 namespace Starter.Tests.Features.Auth;
 
@@ -107,6 +109,76 @@ public sealed class AuthApiTests(ApiFactory factory) : IClassFixture<ApiFactory>
         Assert.Equal(HttpStatusCode.Unauthorized, login.StatusCode);
     }
 
+    [Fact]
+    public async Task Me_without_token_returns_401()
+    {
+        var response = await _client.GetAsync("/api/auth/me");
+
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Me_returns_the_team_and_role_from_the_token()
+    {
+        // Arrange: en riktig, oförändrad token
+        var accessToken = await LoginAsync(TestUsers.SaljMember);
+
+        // Act
+        var response = await GetMeAsync(accessToken);
+
+        // Assert: servern läser team och roll ur token
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var me = await response.Content.ReadFromJsonAsync<MeResponse>();
+        Assert.Equal("Member", me!.Role);
+        Assert.Equal("salj", me.Team);
+    }
+
+    [Fact]
+    public async Task Me_with_a_tampered_token_returns_401()
+    {
+        // Arrange: samma token som ovan ger 200, men nu byter vi roll i payloaden och behåller den gamla signaturen.
+        // Precis det man gör för hand på jwt.io i Övning 2.
+        var accessToken = await LoginAsync(TestUsers.SaljMember);
+        var tampered = Tamper(accessToken, "\"role\":\"Member\"", "\"role\":\"TeamLead\"");
+
+        // Act
+        var response = await GetMeAsync(tampered);
+
+        // Assert: signaturen stämmer inte längre med innehållet
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+    }
+
+    private async Task<string> LoginAsync(string email)
+    {
+        var response = await _client.PostAsJsonAsync("/api/auth/login",
+            new { email, password = TestUsers.Password });
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var body = await response.Content.ReadFromJsonAsync<LoginResponse>();
+        return body!.AccessToken;
+    }
+
+    private async Task<HttpResponseMessage> GetMeAsync(string accessToken)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, "/api/auth/me");
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
+        return await _client.SendAsync(request);
+    }
+
+    /// <summary>
+    /// Change text in the payload (the middle part), keep header and signature. The payload is only base64url,
+    /// so anyone can do this without the key. What they cannot do is make a new signature that matches.
+    /// </summary>
+    private static string Tamper(string token, string from, string to)
+    {
+        var parts = token.Split('.');
+        var payload = Base64UrlEncoder.Decode(parts[1]);
+        Assert.Contains(from, payload); // otherwise the test would send an unchanged token and prove nothing
+        parts[1] = Base64UrlEncoder.Encode(payload.Replace(from, to));
+        return string.Join('.', parts);
+    }
+
     /// <summary>The JSON the client sees. Defined here, so the test checks the contract and not our own class.</summary>
     private sealed record LoginResponse(string AccessToken, DateTimeOffset ExpiresAt);
+
+    private sealed record MeResponse(string UserId, string Role, string Team);
 }
