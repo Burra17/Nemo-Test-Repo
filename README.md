@@ -138,3 +138,46 @@ En vanlig användare loggar in en gång och märker inte 35 ms. Angriparen behö
 
 Kryptering går åt båda hållen: med rätt nyckel får man tillbaka lösenordet, och nyckeln ligger ofta på samma server som databasen.
 En hash är envägs och går inte att räkna tillbaka. Servern behöver aldrig veta lösenordet, bara kunna kontrollera det.
+
+### Övning 2: ändra en token
+
+Testerna ligger i `Starter.Tests/Features/Auth/AuthApiTests.cs` (`Me_*`). För hand: logga in som `anna@salj.test`,
+avkoda payloaden i PowerShell, byt `"role":"Member"` mot `"role":"TeamLead"`, sätt ihop token med den gamla signaturen
+och skicka den till `GET /api/auth/me`.
+
+| Token | Svar från `/api/auth/me` |
+|---|---|
+| Oförändrad | `200 OK` `{"role":"Member","team":"salj"}` |
+| `role` ändrad till `TeamLead` | `401 Unauthorized`, `WWW-Authenticate: Bearer error="invalid_token"` |
+| Mer än 15 minuter gammal | `401 Unauthorized` |
+
+**Vad kan en angripare se utan nyckeln?**
+
+Allt i payloaden: `aud` och `iss` (vem token är till och från), `exp`, `iat` och `nbf` (när den går ut och skapades),
+`sub` (användarens id), `role` och `team`. Payloaden är bara base64url-kodad, inte krypterad. Kodning är ett annat
+sätt att skriva samma text, och vem som helst kan vända på det utan nyckel.
+
+**Vilken statuskod fick jag, och varför?**
+
+401. Signaturen är uträknad med HMAC-SHA256 över header + payload och den hemliga nyckeln `Jwt:Key`, som bara servern har.
+När jag ändrar ett enda tecken i payloaden stämmer signaturen inte längre med innehållet, och för att räkna fram en ny
+som stämmer behövs nyckeln. Servern kontrollerar signaturen på varje anrop och nekar.
+
+Samma sak gäller `exp`: den som försöker förlänga sin token till år 2030 ändrar också payloaden, och signaturen slutar stämma.
+
+**Vad är skillnaden mot X-Team-headern?**
+
+`X-Team: ekonomi` var ett påstående som klienten skrev själv, och servern trodde på det. En token är ett påstående som
+servern själv har skrivit under vid inloggningen. Klienten kan läsa det men inte ändra det.
+
+**Vad händer om nyckeln läcker?**
+
+Den som har `Jwt:Key` kan skriva ut egna tokens till vem som helst, med vilken roll och vilket team som helst, till exempel
+`"role":"TeamLead","team":"ekonomi"`, och servern godkänner dem. Då måste nyckeln bytas direkt. Alla gamla tokens slutar
+då gälla och alla får logga in igen. Att bara ta bort nyckeln ur repot räcker inte, den finns kvar i historiken och kan
+redan vara kopierad. Därför ligger nyckeln i user-secrets (Övning 4).
+
+**Vad får inte stå i en token?**
+
+Inget som inte alla får läsa: lösenord, personnummer eller affärsuppgifter. I SKF-caset till exempel en kunds avtal,
+priser eller vilka lager kunden har skickat in. Token ska bara säga vem du är och vad du får göra, inte bära data.

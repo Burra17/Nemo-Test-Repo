@@ -148,6 +148,21 @@ public sealed class AuthApiTests(ApiFactory factory) : IClassFixture<ApiFactory>
         Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
     }
 
+    [Fact]
+    public async Task Me_with_an_expired_token_returns_401()
+    {
+        // Arrange: en riktig token, och sedan går tiden. 16 minuter: 15 minuters livstid + 30 s ClockSkew,
+        // med marginal. Exakt 15 minuter skulle fortfarande godkännas tack vare ClockSkew.
+        var accessToken = await LoginAsync(TestUsers.SaljMember);
+        factory.Clock.Advance(TimeSpan.FromMinutes(16));
+
+        // Act
+        var response = await GetMeAsync(accessToken);
+
+        // Assert: utgånget passerkort
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+    }
+
     private async Task<string> LoginAsync(string email)
     {
         var response = await _client.PostAsJsonAsync("/api/auth/login",

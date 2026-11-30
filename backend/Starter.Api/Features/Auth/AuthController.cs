@@ -1,3 +1,5 @@
+using System.Security.Claims;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -68,4 +70,15 @@ public sealed class AuthController(UserManager<AppUser> users, AppDbContext db, 
 
         return Ok(new LoginResponse(accessToken, expiresAt));
     }
+
+    /// <summary>
+    /// Who am I? Everything comes from the token that JwtBearer has already checked (signature, issuer,
+    /// audience, lifetime). The database is not asked, and no header is trusted.
+    /// </summary>
+    [Authorize]
+    [HttpGet("me")]
+    public ActionResult<MeResponse> Me() => new MeResponse(
+        User.FindFirstValue("sub")!,
+        User.FindFirstValue("role")!,
+        User.FindFirstValue("team")!);
 }

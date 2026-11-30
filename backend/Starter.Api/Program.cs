@@ -47,7 +47,7 @@ builder.Services.AddOptions<JwtOptions>().Bind(builder.Configuration.GetSection(
 builder.Services.AddSingleton<TokenIssuer>();
 builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer();
 builder.Services.AddOptions<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme)
-    .Configure<IOptions<JwtOptions>>((o, jwtOptions) =>
+    .Configure<IOptions<JwtOptions>, TimeProvider>((o, jwtOptions, time) =>
     {
         var jwt = jwtOptions.Value;
         o.MapInboundClaims = false; // keep the names sub, role and team
@@ -58,6 +58,16 @@ builder.Services.AddOptions<JwtBearerOptions>(JwtBearerDefaults.AuthenticationSc
             IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwt.Key)),
             ValidateLifetime = true,
             ClockSkew = TimeSpan.FromSeconds(30),
+
+            // "Has the token expired?" is checked against the app's clock, the same one TokenIssuer uses.
+            // The default validator reads DateTime.UtcNow directly, so tests with a fake clock could not use it.
+            LifetimeValidator = (notBefore, expires, _, parameters) =>
+            {
+                var now = time.GetUtcNow().UtcDateTime;
+                return expires is not null
+                    && now < expires.Value + parameters.ClockSkew
+                    && (notBefore is null || now + parameters.ClockSkew >= notBefore.Value);
+            },
             NameClaimType = "sub",
             RoleClaimType = "role",
         };
