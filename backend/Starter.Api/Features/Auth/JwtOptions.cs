@@ -14,6 +14,9 @@ public sealed class JwtOptions
 
     public string Audience { get; set; } = string.Empty;
 
+    /// <summary>HS256 needs at least 256 bits (32 bytes) of key.</summary>
+    public const int MinimumKeyBytes = 32;
+
     /// <summary>How long an access token is valid.</summary>
     public static readonly TimeSpan Lifetime = TimeSpan.FromMinutes(15);
 }

@@ -181,3 +181,27 @@ redan vara kopierad. Därför ligger nyckeln i user-secrets (Övning 4).
 
 Inget som inte alla får läsa: lösenord, personnummer eller affärsuppgifter. I SKF-caset till exempel en kunds avtal,
 priser eller vilka lager kunden har skickat in. Token ska bara säga vem du är och vad du får göra, inte bära data.
+
+### Övning 4: hemligheter ut ur repot
+
+- `Jwt:Issuer` och `Jwt:Audience` ligger i `appsettings.json`. De är inte hemliga.
+- `Jwt:Key` (och `Seed:Password` för de lokala testanvändarna) ligger i user-secrets, i användarprofilen utanför repot.
+  Det som committas är bara `<UserSecretsId>` i `Starter.Api.csproj`, ett id som pekar ut var hemligheterna ligger.
+- `JwtOptions` binds från `Jwt`-sektionen med `ValidateOnStart`: saknas nyckeln eller är den kortare än 32 byte vägrar
+  appen starta med felet *"Jwt:Key saknas eller är kortare än 32 byte. Sätt den med dotnet user-secrets."*
+  Testerna i `JwtKeyStartupTests` bevisar det för tom nyckel, 31 byte (nekas) och exakt 32 byte (godkänns).
+- Testerna använder egna testnycklar som sätts i testfabrikerna, aldrig i `appsettings.json`.
+
+Kom igång efter en ny klon:
+
+```powershell
+cd backend/Starter.Api
+$b = New-Object byte[] 48; [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($b)
+dotnet user-secrets set "Jwt:Key" ([Convert]::ToBase64String($b))
+dotnet user-secrets set "Seed:Password" "<valfritt lokalt testlösenord, minst 12 tecken>"
+```
+
+**Gitleaks:** `gitleaks git . --redact --verbose` på hela historiken (94 commits, 2026-11-30): *no leaks found*.
+Inget behövde tas bort. Nyckeln har aldrig legat i en fil i repot, den skapades direkt i user-secrets.
+Hade Gitleaks hittat en riktig nyckel hade det inte räckt att ta bort den i en ny commit: den finns kvar i historiken
+och kan redan vara kopierad, så nyckeln måste bytas.

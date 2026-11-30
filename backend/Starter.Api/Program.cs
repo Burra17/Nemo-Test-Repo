@@ -43,7 +43,13 @@ builder.Services
     .AddEntityFrameworkStores<AppDbContext>();
 
 // Tokens: TokenIssuer signs them at login, JwtBearer checks the signature and lifetime on every request.
-builder.Services.AddOptions<JwtOptions>().Bind(builder.Configuration.GetSection(JwtOptions.SectionName));
+// The signing key is the app's most important secret. Without a real one the app refuses to start:
+// a clear error on your own machine is much better than an app that runs without protection.
+builder.Services.AddOptions<JwtOptions>()
+    .Bind(builder.Configuration.GetSection(JwtOptions.SectionName))
+    .Validate(o => Encoding.UTF8.GetByteCount(o.Key ?? "") >= JwtOptions.MinimumKeyBytes,
+        $"Jwt:Key saknas eller är kortare än {JwtOptions.MinimumKeyBytes} byte. Sätt den med dotnet user-secrets.")
+    .ValidateOnStart();
 builder.Services.AddSingleton<TokenIssuer>();
 builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer();
 builder.Services.AddOptions<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme)
