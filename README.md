@@ -93,3 +93,48 @@ missing header falls back to the `utveckling` team. Real login arrives in week 4
 - Every test is tagged with the requirement it proves: `dotnet test --filter "Krav=AK-2.1"`
 - `Starter.Benchmarks/`: BenchmarkDotNet, `dotnet run -c Release --project Starter.Benchmarks`
 - `perf/seed.mjs` + `npx autocannon`: load test of the API
+
+## Week 4: who are you?
+
+### Övning 1: hasha för hand
+
+Testerna ligger i `Starter.Tests/Features/Auth/PasswordHashingTests.cs`:
+`dotnet test --filter "FullyQualifiedName~PasswordHashingTests" --logger "console;verbosity=detailed"`
+
+**Varför blir SHA-256-hasharna likadana och Identity-hasharna olika?**
+
+SHA-256 har inget salt. Samma lösenord ger därför alltid samma hash, och två användare med samma lösenord får samma värde i databasen.
+Ser angriparen en hash ser hen alltså samtidigt alla som har samma lösenord.
+
+Identitys `PasswordHasher` slumpar ett nytt salt (16 byte) varje gång och blandar in det innan hashningen, så samma lösenord ger olika hash.
+Saltet är inte hemligt: det sparas i själva hashsträngen. Början av strängen, `AQAAAAIAAYagAAAAE…`, är ett huvud som säger
+formatversion 3, HMAC-SHA512, 100 000 varv (`0x186A0`) och saltlängd 16. Sedan kommer saltet och sist hashen.
+Vid inloggning läser `VerifyHashedPassword` ut saltet och antalet varv ur den sparade strängen, hashar det inskrivna lösenordet
+på exakt samma sätt och jämför. Därför godkänns lösenordet mot båda hasharna (testet `PasswordHasher_verifies_both_different_hashes`),
+medan fel lösenord nekas.
+
+**Vad hittar man om man söker på SHA-256-hashen av `password123`?**
+
+Hashen är `EF92B778BAFE771E89245B89ECBC08A44A4E166C06659911881F383D4473E94F`. Den är känd och finns i färdiga uppslagstabeller
+(rainbow tables) som direkt svarar `password123`. En osaltad hash av ett vanligt lösenord går alltså att "räkna tillbaka" genom att slå upp den,
+och läcker databasen knäcks alla vanliga lösenord på en gång. Med ett eget salt per användare fungerar inga färdiga tabeller:
+angriparen måste gissa om från början för varje användare.
+
+**Hur lång tid tar 10 000 anrop, och varför är det långsamma bättre?**
+
+| | 10 000 anrop | per anrop | gissningar per sekund |
+|---|---|---|---|
+| SHA-256 | 9 ms | ~0,001 ms | ~1 100 000 |
+| `PasswordHasher` | 352 730 ms (~6 min) | ~35 ms | ~28 |
+
+Identity är ungefär 39 000 gånger långsammare. Det långsamma skyddar framför allt när databasen redan har läckt:
+då gissar angriparen offline på sin egen dator, och varken Lockout eller rate limiting hjälper. Varje gissning kostar då
+35 ms i stället för en mikrosekund (och ett grafikkort klarar miljarder SHA-256 per sekund).
+En vanlig användare loggar in en gång och märker inte 35 ms. Angriparen behöver miljontals gissningar och får betala för varje.
+
+(Mätt en gång lokalt med 10 000 varv. I testet är det sänkt till 100 så att testsviten och CI inte blir långsamma.)
+
+**Varför hashar vi i stället för att kryptera?**
+
+Kryptering går åt båda hållen: med rätt nyckel får man tillbaka lösenordet, och nyckeln ligger ofta på samma server som databasen.
+En hash är envägs och går inte att räkna tillbaka. Servern behöver aldrig veta lösenordet, bara kunna kontrollera det.
