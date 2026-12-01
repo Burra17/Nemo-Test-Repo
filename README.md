@@ -205,3 +205,26 @@ dotnet user-secrets set "Seed:Password" "<valfritt lokalt testlösenord, minst 1
 Inget behövde tas bort. Nyckeln har aldrig legat i en fil i repot, den skapades direkt i user-secrets.
 Hade Gitleaks hittat en riktig nyckel hade det inte räckt att ta bort den i en ny commit: den finns kvar i historiken
 och kan redan vara kopierad, så nyckeln måste bytas.
+
+### Övning 5: inloggning i React
+
+- `/login` har fält för e-post och lösenord och visar alltid samma "Fel e-post eller lösenord." (`LoginPage.test.tsx`).
+- Token ligger bara i minnet (`session.ts`). Efter en omladdning måste man logga in igen.
+- Alla anrop går via `apiFetch`, som sätter `Authorization: Bearer …`. En 401 *med* token tömmer sessionen och skickar till
+  `/login`. En 401 *utan* token är formulärets "fel uppgifter" och stannar kvar (`apiClient.test.ts`).
+- Team-väljaren är borta. Teamet och rollen visas från `GET /api/auth/me`. Todos läser fortfarande `X-Team` i backend
+  tills Övning 9, så listan visar team `utveckling` fram till dess.
+
+### Vecka 4: vad överraskade mig?
+
+Det som överraskade mig mest var att ett tak på tre inloggningsförsök per minut kan kringgås genom att skicka hundra
+gissningar i en enda förfrågan (GraphQL-batchning), och att en stulen token som bara gäller i 15 minuter ändå kan leda
+till ett permanent kontoövertagande om API:t låter en byta e-post utan att ange lösenordet.
+Fel e-post och fel lösenord ska ge samma svar, annars kan angriparen först ta fram en lista över riktiga konton. Vår login
+gör så, men `register` avslöjar fortfarande om en e-post redan finns, och en okänd e-post svarar snabbare eftersom ingen
+hash räknas ut.
+Vår Lockout efter fem försök per konto stoppar inte credential stuffing, där varje konto bara får ett försök, och en token
+som aldrig går ut fungerar för alltid när den väl är stulen, eftersom servern inte har någon lista att stryka den från.
+Därför gäller våra tokens bara i 15 minuter.
+
+([OWASP API2:2023 Broken Authentication](https://owasp.org/API-Security/editions/2023/en/0xa2-broken-authentication/))
