@@ -92,7 +92,7 @@ var frontendOrigin = builder.Configuration["Frontend:Origin"] ?? "http://localho
 builder.Services.AddCors(options =>
     options.AddPolicy(FrontendCorsPolicy, policy => policy
         .WithOrigins(frontendOrigin)
-        .WithHeaders("Content-Type", "X-Team")
+        .WithHeaders("Content-Type", "Authorization", "X-Team")
         .WithMethods("GET", "POST", "PUT", "DELETE")));
 
 var searchPermitLimit = builder.Configuration.GetValue("RateLimiting:SearchPermitLimit", 60);

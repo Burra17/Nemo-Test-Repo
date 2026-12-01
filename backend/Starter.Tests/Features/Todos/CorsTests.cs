@@ -30,4 +30,21 @@ public sealed class CorsTests(TodosApiTests.ApiFactory factory) : IClassFixture<
         // Assert: svaret tillåter just vår frontend, inte alla
         Assert.Equal("http://localhost:5173", response.Headers.GetValues("Access-Control-Allow-Origin").Single());
     }
+
+    [Fact]
+    public async Task Our_own_frontend_may_send_the_token_in_the_Authorization_header()
+    {
+        // Arrange: innan webbläsaren skickar en token frågar den API:t om lov (en preflight)
+        var request = new HttpRequestMessage(HttpMethod.Options, "/api/auth/me");
+        request.Headers.Add("Origin", "http://localhost:5173");
+        request.Headers.Add("Access-Control-Request-Method", "GET");
+        request.Headers.Add("Access-Control-Request-Headers", "authorization");
+
+        // Act
+        var response = await factory.CreateClient().SendAsync(request);
+
+        // Assert: Authorization finns bland de headers vår frontend får skicka
+        Assert.True(response.Headers.TryGetValues("Access-Control-Allow-Headers", out var allowed));
+        Assert.Contains("authorization", string.Join(",", allowed).ToLowerInvariant());
+    }
 }
