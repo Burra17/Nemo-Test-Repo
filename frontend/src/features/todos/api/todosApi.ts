@@ -1,27 +1,16 @@
+import { apiFetch, readJson } from '../../../lib/apiClient'
 import type { Todo } from '../types'
 
-const apiUrl = import.meta.env.VITE_API_URL ?? 'http://localhost:5069'
+// No team in here: the API reads it from the token, not from anything the browser claims.
 
-/** The caller's team travels in the X-Team header. Real login arrives in week 4. */
-function teamHeaders(team: string): HeadersInit {
-  return { 'X-Team': team }
+export async function fetchTodos(): Promise<Todo[]> {
+  return readJson<Todo[]>(await apiFetch('/api/todos'))
 }
 
-async function readJson<T>(response: Response): Promise<T> {
-  if (!response.ok) {
-    throw new Error(`Request failed with status ${response.status}`)
-  }
-  return (await response.json()) as T
-}
-
-export async function fetchTodos(team: string): Promise<Todo[]> {
-  return readJson<Todo[]>(await fetch(`${apiUrl}/api/todos`, { headers: teamHeaders(team) }))
-}
-
-export async function createTodo(team: string, title: string): Promise<Todo> {
-  const response = await fetch(`${apiUrl}/api/todos`, {
+export async function createTodo(title: string): Promise<Todo> {
+  const response = await apiFetch('/api/todos', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...teamHeaders(team) },
+    headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ title }),
   })
   return readJson<Todo>(response)
