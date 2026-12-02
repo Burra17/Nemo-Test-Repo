@@ -19,6 +19,7 @@ public sealed class AuthController(UserManager<AppUser> users, AppDbContext db, 
     /// </summary>
     private static readonly object LoginFailed = new { message = "Fel e-post eller lösenord." };
 
+    [AllowAnonymous]
     [HttpPost("register")]
     public async Task<IActionResult> Register(RegisterRequest request)
     {
@@ -46,6 +47,7 @@ public sealed class AuthController(UserManager<AppUser> users, AppDbContext db, 
         return Ok();
     }
 
+    [AllowAnonymous]
     [HttpPost("login")]
     public async Task<IActionResult> Login(LoginRequest request)
     {
@@ -75,8 +77,7 @@ public sealed class AuthController(UserManager<AppUser> users, AppDbContext db, 
     /// Who am I? Everything comes from the token that JwtBearer has already checked (signature, issuer,
     /// audience, lifetime). The database is not asked, and no header is trusted.
     /// </summary>
-    [Authorize]
-    [HttpGet("me")]
+    [HttpGet("me")] // protected by the fallback policy, like everything that doesn't say [AllowAnonymous]
     public ActionResult<MeResponse> Me() => new MeResponse(
         User.FindFirstValue("sub")!,
         User.FindFirstValue("role")!,

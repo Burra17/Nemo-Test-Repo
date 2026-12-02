@@ -9,23 +9,19 @@ namespace Starter.Tests.Features.Todos;
 /// MB-1.2: listan, de försenade och statistiken visar bara det egna teamets uppgifter. En egen testklass, så att
 /// testet som spolar fram klockan inte påverkar testerna i TeamIsolationTests.
 /// </summary>
-public sealed class TeamListsTests(TodosApiTests.ApiFactory factory) : IClassFixture<TodosApiTests.ApiFactory>
+public sealed class TeamListsTests(ApiFactory factory) : IClassFixture<ApiFactory>
 {
     private static readonly JsonSerializerOptions Json =
         new(JsonSerializerDefaults.Web) { Converters = { new JsonStringEnumConverter() } };
 
     private DateOnly Today => DateOnly.FromDateTime(factory.Clock.GetUtcNow().UtcDateTime);
 
-    private HttpClient ClientFor(string team)
-    {
-        var client = factory.CreateClient();
-        client.DefaultRequestHeaders.Add("X-Team", team);
-        return client;
-    }
+    // Logs in for real as the team's TeamLead. The team comes from the token, never from a header.
+    private Task<HttpClient> ClientFor(string team) => factory.LoggedInAs(TestUsers.LeadOf(team));
 
     private async Task<TodoResponse> CreateAsEkonomi(string title, DateOnly? dueDate = null)
     {
-        var created = await ClientFor("ekonomi").PostAsJsonAsync("/api/todos", new { title, dueDate });
+        var created = await (await ClientFor("ekonomi")).PostAsJsonAsync("/api/todos", new { title, dueDate });
         return (await created.Content.ReadFromJsonAsync<TodoResponse>(Json))!;
     }
 
@@ -37,7 +33,7 @@ public sealed class TeamListsTests(TodosApiTests.ApiFactory factory) : IClassFix
         await CreateAsEkonomi("Ekonomis hemliga lista");
 
         // Act
-        var todos = await ClientFor("salj").GetFromJsonAsync<List<TodoResponse>>("/api/todos", Json);
+        var todos = await (await ClientFor("salj")).GetFromJsonAsync<List<TodoResponse>>("/api/todos", Json);
 
         // Assert
         Assert.DoesNotContain(todos!, t => t.Title == "Ekonomis hemliga lista");
@@ -52,7 +48,7 @@ public sealed class TeamListsTests(TodosApiTests.ApiFactory factory) : IClassFix
         factory.Clock.Advance(TimeSpan.FromDays(2));
 
         // Act
-        var overdue = await ClientFor("salj").GetFromJsonAsync<List<OverdueTodoResponse>>("/api/todos/overdue", Json);
+        var overdue = await (await ClientFor("salj")).GetFromJsonAsync<List<OverdueTodoResponse>>("/api/todos/overdue", Json);
 
         // Assert
         Assert.DoesNotContain(overdue!, t => t.Title == "Ekonomis försenade uppgift");
@@ -63,14 +59,14 @@ public sealed class TeamListsTests(TodosApiTests.ApiFactory factory) : IClassFix
     public async Task The_stats_do_not_count_another_teams_todos()
     {
         // Arrange: säljs siffror innan ekonomi gör något
-        var before = await ClientFor("salj").GetFromJsonAsync<DeadlineStatsResponse>("/api/todos/stats", Json);
+        var before = await (await ClientFor("salj")).GetFromJsonAsync<DeadlineStatsResponse>("/api/todos/stats", Json);
 
         // Act: ekonomi blir klar med en uppgift som hade ett förfallodatum
         var todo = await CreateAsEkonomi("Ekonomis klara uppgift", Today);
-        await ClientFor("ekonomi").PutAsync($"/api/todos/{todo.Id}/done", null);
+        await (await ClientFor("ekonomi")).PutAsync($"/api/todos/{todo.Id}/done", null);
 
         // Assert: säljs siffror är oförändrade
-        var after = await ClientFor("salj").GetFromJsonAsync<DeadlineStatsResponse>("/api/todos/stats", Json);
+        var after = await (await ClientFor("salj")).GetFromJsonAsync<DeadlineStatsResponse>("/api/todos/stats", Json);
         Assert.Equal(before, after);
     }
 }

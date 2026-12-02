@@ -215,6 +215,33 @@ och kan redan vara kopierad, så nyckeln måste bytas.
 - Team-väljaren är borta. Teamet och rollen visas från `GET /api/auth/me`. Todos läser fortfarande `X-Team` i backend
   tills Övning 9, så listan visar team `utveckling` fram till dess.
 
+### Övning 7–10: vad får du göra?
+
+- **Övning 7:** policyn `CanDeleteTodos` kräver rollen TeamLead och sitter på `DELETE /api/todos/{id}`. Member får 403,
+  TeamLead får 204.
+- **Övning 8:** en fallback-policy kräver inloggning för allt. Bara `POST /api/auth/login`, `POST /api/auth/register`
+  och `GET /health` är öppna (`[AllowAnonymous]` / `.AllowAnonymous()`).
+  **Det här var öppet och borde inte ha varit det:** alla `/api/todos`-endpoints. Utan token och utan `X-Team` föll
+  `TeamContext` tillbaka på team `utveckling`, så vem som helst kunde läsa, skapa, ändra och radera Utvecklings
+  uppgifter utan att logga in.
+- **Övning 9:** `TeamContext` läser claimet `team` ur den verifierade token. `X-Team` ignoreras helt och är borttagen ur
+  CORS. Teamfiltret ligger i varje databasfråga i `TodoRepository`. Rate limitern på sökningen räknar nu per användare
+  (`sub`) i stället för per `X-Team`, som anroparen själv kunde byta för att få en ny kvot.
+- **Övning 10:** testmatrisen finns i `TodoAccessTests` och loggar in på riktigt via `LoggedInAs(email)`:
+
+| # | Anrop | Vem | Svar |
+|---|---|---|---|
+| 1 | `GET /api/todos` | utan token | 401 |
+| 2 | `GET /api/todos` | Sälj, Member | 200, bara Säljs uppgifter |
+| 3 | `GET /api/todos/201` (Ekonomi) | Sälj, Member | 404 |
+| 4 | `DELETE /api/todos/{sälj-id}` | Sälj, Member | 403, uppgiften finns kvar |
+| 5 | `DELETE /api/todos/{sälj-id}` | Sälj, TeamLead | 204, uppgiften är borta |
+| 6 | `DELETE /api/todos/201` (Ekonomi) | Sälj, TeamLead | 404, finns kvar för Ekonomi |
+
+**Mutationstest:** med team-filtret borttaget ur `TodoRepository` blev 9 tester röda. Rad 2 och 3 blev bara röda när de
+kördes ensamma: i hela körningen hann rad 6 först radera Ekonomis lönekörning (det var ju just det felet), och sedan
+fanns den inte kvar att läcka. Testerna i en klass delar databas, så ett mutationstest ska läsas med det i minnet.
+
 ### Vecka 4: vad överraskade mig?
 
 Det som överraskade mig mest var att ett tak på tre inloggningsförsök per minut kan kringgås genom att skicka hundra

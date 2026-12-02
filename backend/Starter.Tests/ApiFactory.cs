@@ -25,6 +25,17 @@ public static class TestUsers
 
     /// <summary>Member in Ekonomi.</summary>
     public const string EkonomiMember = "olle@ekonomi.test";
+
+    /// <summary>
+    /// The TeamLead of a team. The week 3 tests use leads, so "another team's todo gives 404" is proven
+    /// for the strongest role too.
+    /// </summary>
+    public static string LeadOf(string team) => team switch
+    {
+        "salj" => SaljLead,
+        "ekonomi" => EkonomiLead,
+        _ => throw new ArgumentOutOfRangeException(nameof(team), team, "No seeded test user in that team."),
+    };
 }
 
 /// <summary>
@@ -33,7 +44,7 @@ public static class TestUsers
 /// </summary>
 public sealed class ApiFactory : WebApplicationFactory<Program>
 {
-    private readonly string _databasePath = Path.Combine(Path.GetTempPath(), $"starter-auth-test-{Guid.NewGuid():N}.db");
+    private readonly string _databasePath = Path.Combine(Path.GetTempPath(), $"starter-test-{Guid.NewGuid():N}.db");
 
     // Noon UTC, so the Swedish date and the UTC date are the same day in these tests.
     public FakeTimeProvider Clock { get; } = new(new DateTimeOffset(2026, 11, 16, 12, 0, 0, TimeSpan.Zero));
@@ -49,13 +60,24 @@ public sealed class ApiFactory : WebApplicationFactory<Program>
         builder.ConfigureTestServices(services => services.AddSingleton<TimeProvider>(Clock));
     }
 
+    protected override void Dispose(bool disposing)
+    {
+        base.Dispose(disposing);
+        Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+        File.Delete(_databasePath);
+    }
+}
+
+/// <summary>Ways for a test to become someone. Work on every factory, also the ones with special settings.</summary>
+public static class TestLogin
+{
     /// <summary>
     /// A client that has logged in for real through /api/auth/login, so the whole pipeline runs:
     /// password check, token, signature and lifetime.
     /// </summary>
-    public async Task<HttpClient> LoggedInAs(string email)
+    public static async Task<HttpClient> LoggedInAs(this WebApplicationFactory<Program> factory, string email)
     {
-        var client = CreateClient();
+        var client = factory.CreateClient();
         var login = await client.PostAsJsonAsync("/api/auth/login", new { email, password = TestUsers.Password });
         login.EnsureSuccessStatusCode();
 
@@ -64,10 +86,15 @@ public sealed class ApiFactory : WebApplicationFactory<Program>
         return client;
     }
 
-    protected override void Dispose(bool disposing)
+    /// <summary>
+    /// A client with a token signed by the app's own <see cref="TokenIssuer"/>, for apps without seeded users
+    /// (Production). Use <see cref="LoggedInAs"/> whenever there is a user to log in as.
+    /// </summary>
+    public static HttpClient WithTokenFor(this WebApplicationFactory<Program> factory, string role, string team)
     {
-        base.Dispose(disposing);
-        Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
-        File.Delete(_databasePath);
+        var (accessToken, _) = factory.Services.GetRequiredService<TokenIssuer>().CreateToken("test-user", role, team);
+        var client = factory.CreateClient();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
+        return client;
     }
 }

@@ -2,6 +2,7 @@ using System.Text;
 using System.Text.Json.Serialization;
 using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
@@ -78,7 +79,11 @@ builder.Services.AddOptions<JwtBearerOptions>(JwtBearerDefaults.AuthenticationSc
             RoleClaimType = "role",
         };
     });
-builder.Services.AddAuthorization();
+builder.Services.AddAuthorizationBuilder()
+    // Everything requires a logged-in user unless it says otherwise. A new endpoint that someone forgets to
+    // protect is closed from the start: forgetting should make it closed, never open.
+    .SetFallbackPolicy(new AuthorizationPolicyBuilder().RequireAuthenticatedUser().Build())
+    .AddPolicy(Policies.CanDeleteTodos, policy => policy.RequireRole(Roles.TeamLead));
 
 builder.Services.AddScoped<TeamContext>();
 builder.Services.AddScoped<ITodoRepository, TodoRepository>();
@@ -92,7 +97,7 @@ var frontendOrigin = builder.Configuration["Frontend:Origin"] ?? "http://localho
 builder.Services.AddCors(options =>
     options.AddPolicy(FrontendCorsPolicy, policy => policy
         .WithOrigins(frontendOrigin)
-        .WithHeaders("Content-Type", "Authorization", "X-Team")
+        .WithHeaders("Content-Type", "Authorization")
         .WithMethods("GET", "POST", "PUT", "DELETE")));
 
 var searchPermitLimit = builder.Configuration.GetValue("RateLimiting:SearchPermitLimit", 60);
@@ -108,8 +113,10 @@ builder.Services.AddRateLimiter(options =>
 
         return ValueTask.CompletedTask;
     };
+    // One bucket per logged-in user, taken from the verified token. A header would let the caller pick a new
+    // bucket for every request and never hit the limit.
     options.AddPolicy("search", httpContext => RateLimitPartition.GetFixedWindowLimiter(
-        partitionKey: httpContext.Request.Headers[TeamContext.HeaderName].ToString(),
+        partitionKey: httpContext.User.FindFirst("sub")?.Value ?? "anonymous",
         factory: _ => new FixedWindowRateLimiterOptions
         {
             PermitLimit = searchPermitLimit,
@@ -152,7 +159,7 @@ else
 
 if (app.Environment.IsDevelopment())
 {
-    app.MapOpenApi();
+    app.MapOpenApi().AllowAnonymous();
 }
 
 app.UseCors(FrontendCorsPolicy);
@@ -160,7 +167,7 @@ app.UseRateLimiter();
 app.UseAuthentication();
 app.UseAuthorization();
 app.MapControllers();
-app.MapGet("/health", () => Results.Ok(new { status = "ok" }));
+app.MapGet("/health", () => Results.Ok(new { status = "ok" })).AllowAnonymous();
 
 app.Run();
 

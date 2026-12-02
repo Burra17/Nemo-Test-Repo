@@ -1,8 +1,8 @@
 namespace Starter.Api.Domain;
 
 /// <summary>
-/// A team that uses the app. In week 3 the caller's team is read from the <c>X-Team</c> request header;
-/// real login arrives in week 4. The <see cref="Slug"/> is the value sent in that header.
+/// A team that uses the app. Since week 4 the caller's team comes from the "team" claim in the verified token
+/// (in week 3 it was the <c>X-Team</c> header, which the caller could set to anything).
 /// </summary>
 public sealed class Team
 {
@@ -10,7 +10,7 @@ public sealed class Team
 
     public string Name { get; set; } = string.Empty;
 
-    /// <summary>The identifier sent in the <c>X-Team</c> header, e.g. <c>ekonomi</c>.</summary>
+    /// <summary>The identifier in the token's team claim, e.g. <c>ekonomi</c>.</summary>
     public string Slug { get; set; } = string.Empty;
 
     /// <summary>

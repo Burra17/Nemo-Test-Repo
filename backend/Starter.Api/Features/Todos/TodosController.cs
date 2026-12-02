@@ -1,5 +1,7 @@
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
+using Starter.Api.Features.Auth;
 using Starter.Api.Shared;
 
 namespace Starter.Api.Features.Todos;
@@ -68,11 +70,14 @@ public sealed class TodosController(TodoService service) : ControllerBase
         return result.Success ? Ok(result.Data) : ToProblem(result);
     }
 
+    // Member gets 403 before the todo is even looked up. Another team's todo gives 404, also for a TeamLead,
+    // because the repository only finds todos in the caller's own team.
+    [Authorize(Policy = Policies.CanDeleteTodos)]
     [HttpDelete("{id:int}")]
-    public async Task<ActionResult<TodoResponse>> Delete(int id, CancellationToken cancellationToken)
+    public async Task<IActionResult> Delete(int id, CancellationToken cancellationToken)
     {
         var result = await service.DeleteAsync(id, cancellationToken);
-        return result.Success ? Ok(result.Data) : ToProblem(result);
+        return result.Success ? NoContent() : ToProblem(result);
     }
 
     private ObjectResult ToProblem<T>(OperationResult<T> result)

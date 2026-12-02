@@ -15,18 +15,17 @@ namespace Starter.Tests.Features.Todos;
 /// Starts the real API in memory, with its own throwaway SQLite file and a fake clock, and talks to it over HTTP.
 /// These tests check the whole chain: JSON in, controller, service, EF Core, database, JSON out.
 /// </summary>
-public sealed class TodosApiTests : IClassFixture<TodosApiTests.ApiFactory>
+public sealed class TodosApiTests(ApiFactory factory) : IClassFixture<ApiFactory>, IAsyncLifetime
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { Converters = { new JsonStringEnumConverter() } };
 
-    private readonly HttpClient _client;
-    private readonly FakeTimeProvider _clock;
+    private readonly FakeTimeProvider _clock = factory.Clock;
+    private HttpClient _client = null!;
 
-    public TodosApiTests(ApiFactory factory)
-    {
-        _client = factory.CreateClient();
-        _clock = factory.Clock;
-    }
+    // Every test runs as Anna, a Member in Sälj, logged in for real.
+    public async Task InitializeAsync() => _client = await factory.LoggedInAs(TestUsers.SaljMember);
+
+    public Task DisposeAsync() => Task.CompletedTask;
 
     private DateOnly Today => DateOnly.FromDateTime(_clock.GetUtcNow().UtcDateTime);
 
@@ -75,7 +74,9 @@ public sealed class TodosApiTests : IClassFixture<TodosApiTests.ApiFactory>
         var todo = await created.Content.ReadFromJsonAsync<TodoResponse>(Json);
         _clock.Advance(TimeSpan.FromDays(3));
 
-        var overdue = await _client.GetFromJsonAsync<List<OverdueTodoResponse>>("/api/todos/overdue", Json);
+        // Three days later the 15-minute token has long expired, so Anna logs in again
+        var client = await factory.LoggedInAs(TestUsers.SaljMember);
+        var overdue = await client.GetFromJsonAsync<List<OverdueTodoResponse>>("/api/todos/overdue", Json);
 
         Assert.Contains(overdue!, o => o.Id == todo!.Id && o.DaysLate == 3);
     }
@@ -88,27 +89,5 @@ public sealed class TodosApiTests : IClassFixture<TodosApiTests.ApiFactory>
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.NotNull(await response.Content.ReadFromJsonAsync<DeadlineStatsResponse>(Json));
-    }
-
-    public sealed class ApiFactory : WebApplicationFactory<Program>
-    {
-        private readonly string _databasePath = Path.Combine(Path.GetTempPath(), $"starter-test-{Guid.NewGuid()}.db");
-
-        // Noon UTC, so the Swedish date and the UTC date are the same day in these tests.
-        public FakeTimeProvider Clock { get; } = new(new DateTimeOffset(2026, 11, 16, 12, 0, 0, TimeSpan.Zero));
-
-        protected override void ConfigureWebHost(IWebHostBuilder builder)
-        {
-            builder.UseSetting("ConnectionStrings:Default", $"Data Source={_databasePath}");
-            builder.UseSetting("Jwt:Key", "test-key-only-for-tests-0123456789abcdef");
-            builder.ConfigureTestServices(services => services.AddSingleton<TimeProvider>(Clock));
-        }
-
-        protected override void Dispose(bool disposing)
-        {
-            base.Dispose(disposing);
-            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
-            File.Delete(_databasePath);
-        }
     }
 }

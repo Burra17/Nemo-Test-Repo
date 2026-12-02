@@ -9,7 +9,8 @@ public sealed class TodoRepository(AppDbContext db, TeamContext team) : ITodoRep
 {
     private int? _teamId;
 
-    // The id of the team making the current request, resolved from the X-Team header once.
+    // The id of the team making the current request, resolved once from the token's team claim. Every query
+    // below filters on it in the database query itself, so a new query can't "forget" an if-statement afterwards.
     private int TeamId => _teamId ??= db.Teams.Where(t => t.Slug == team.Slug).Select(t => t.Id).FirstOrDefault();
 
     public async Task<IReadOnlyList<Todo>> ListAsync(CancellationToken cancellationToken) =>

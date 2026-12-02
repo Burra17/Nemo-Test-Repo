@@ -18,8 +18,7 @@ public sealed class RateLimitTests
     {
         // Arrange: en egen app per test, så att testerna inte delar på samma räknare
         using var factory = new SmallLimitFactory();
-        var client = factory.CreateClient();
-        client.DefaultRequestHeaders.Add("X-Team", "salj");
+        var client = await factory.LoggedInAs(TestUsers.SaljMember);
 
         // Act: gör alla tillåtna anrop, och sedan ett till
         for (var i = 0; i < Limit; i++)
@@ -40,8 +39,7 @@ public sealed class RateLimitTests
     {
         // Arrange
         using var factory = new SmallLimitFactory();
-        var client = factory.CreateClient();
-        client.DefaultRequestHeaders.Add("X-Team", "salj");
+        var client = await factory.LoggedInAs(TestUsers.SaljMember);
 
         // Act och Assert: alla anrop inom gränsen går igenom
         for (var i = 0; i < Limit; i++)
@@ -57,6 +55,8 @@ public sealed class RateLimitTests
 
         protected override void ConfigureWebHost(IWebHostBuilder builder)
         {
+            builder.UseEnvironment("Testing");
+            builder.UseSetting("Seed:Password", TestUsers.Password);
             builder.UseSetting("ConnectionStrings:Default", $"Data Source={_databasePath}");
             builder.UseSetting("Jwt:Key", "test-key-only-for-tests-0123456789abcdef");
             builder.UseSetting("RateLimiting:SearchPermitLimit", Limit.ToString());

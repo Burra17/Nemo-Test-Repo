@@ -1,21 +1,14 @@
 namespace Starter.Api.Features.Teams;
 
 /// <summary>
-/// Who is asking? In week 3 the answer is simply the <c>X-Team</c> request header. There is no login yet,
-/// so we trust the header for now (that changes in week 4). When the header is missing we fall back to the
-/// development team, so tools and tests that don't send it still work.
+/// Who is asking? The "team" claim in the token that JwtBearer has already verified (signature, issuer,
+/// audience, lifetime). Never a header, a URL parameter or a field in the body: identity comes from something
+/// the server itself has checked.
 /// </summary>
-public sealed class TeamContext
+public sealed class TeamContext(IHttpContextAccessor accessor)
 {
-    public const string HeaderName = "X-Team";
-    public const string DefaultSlug = "utveckling";
-
-    public TeamContext(IHttpContextAccessor accessor)
-    {
-        var header = accessor.HttpContext?.Request.Headers[HeaderName].FirstOrDefault();
-        Slug = string.IsNullOrWhiteSpace(header) ? DefaultSlug : header.Trim().ToLowerInvariant();
-    }
-
     /// <summary>The slug of the team making the current request.</summary>
-    public string Slug { get; }
+    public string Slug =>
+        accessor.HttpContext?.User.FindFirst("team")?.Value
+        ?? throw new InvalidOperationException("No team claim. Is the endpoint protected?");
 }

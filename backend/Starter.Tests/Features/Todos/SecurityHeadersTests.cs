@@ -1,7 +1,7 @@
 namespace Starter.Tests.Features.Todos;
 
 /// <summary>Varje svar från API:t ska be webbläsaren att vara försiktig (MB-8).</summary>
-public sealed class SecurityHeadersTests(TodosApiTests.ApiFactory factory) : IClassFixture<TodosApiTests.ApiFactory>
+public sealed class SecurityHeadersTests(ApiFactory factory) : IClassFixture<ApiFactory>
 {
     [Theory]
     [Trait("Abuse", "MB-8.1")]

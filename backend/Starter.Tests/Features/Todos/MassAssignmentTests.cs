@@ -6,22 +6,18 @@ using Starter.Api.Features.Todos;
 
 namespace Starter.Tests.Features.Todos;
 
-public sealed class MassAssignmentTests(TodosApiTests.ApiFactory factory) :
-    IClassFixture<TodosApiTests.ApiFactory>
+public sealed class MassAssignmentTests(ApiFactory factory) :
+    IClassFixture<ApiFactory>
 {
     private static readonly JsonSerializerOptions Json =
         new(JsonSerializerDefaults.Web) { Converters = { new JsonStringEnumConverter() } };
 
-    private HttpClient ClientFor(string team)
-    {
-        var client = factory.CreateClient();
-        client.DefaultRequestHeaders.Add("X-Team", team);
-        return client;
-    }
+    // Logs in for real as the team's TeamLead. The team comes from the token, never from a header.
+    private Task<HttpClient> ClientFor(string team) => factory.LoggedInAs(TestUsers.LeadOf(team));
 
     private async Task<List<string>> TitlesFor(string team)
     {
-        var todos = await ClientFor(team).GetFromJsonAsync<List<TodoResponse>>("/api/todos", Json);
+        var todos = await (await ClientFor(team)).GetFromJsonAsync<List<TodoResponse>>("/api/todos", Json);
         return todos!.Select(t => t.Title).ToList();
     }
 
@@ -30,7 +26,7 @@ public sealed class MassAssignmentTests(TodosApiTests.ApiFactory factory) :
     public async Task Create_with_another_teams_id_keeps_the_todo_in_my_team()
     {
         // Act: sälj skapar en uppgift och skickar med ett annat teams id, som formuläret aldrig visar
-        var response = await ClientFor("salj").PostAsJsonAsync(
+        var response = await (await ClientFor("salj")).PostAsJsonAsync(
             "/api/todos", new { title = "Smugglad av salj", teamId = 2 });
 
         // Assert: 201, och uppgiften hamnar hos sälj, inte hos det andra teamet
@@ -44,15 +40,15 @@ public sealed class MassAssignmentTests(TodosApiTests.ApiFactory factory) :
     public async Task Update_with_another_teams_id_keeps_the_todo_in_my_team()
     {
         // Arrange: sälj skapar en egen uppgift
-        var created = await ClientFor("salj").PostAsJsonAsync("/api/todos", new { title = "Säljs egen uppgift" });
+        var created = await (await ClientFor("salj")).PostAsJsonAsync("/api/todos", new { title = "Säljs egen uppgift" });
         var todo = await created.Content.ReadFromJsonAsync<TodoResponse>(Json);
 
         // Act: sälj ändrar den och skickar med ett annat teams id
-        await ClientFor("salj").PutAsJsonAsync(
+        await (await ClientFor("salj")).PutAsJsonAsync(
             $"/api/todos/{todo!.Id}", new { title = "Säljs egen uppgift", priority = "Normal", teamId = 2 });
 
         // Assert: uppgiften tillhör fortfarande sälj
-        var afterwards = await ClientFor("salj").GetAsync($"/api/todos/{todo.Id}");
+        var afterwards = await (await ClientFor("salj")).GetAsync($"/api/todos/{todo.Id}");
         Assert.Equal(HttpStatusCode.OK, afterwards.StatusCode);
     }
 
@@ -61,11 +57,11 @@ public sealed class MassAssignmentTests(TodosApiTests.ApiFactory factory) :
     public async Task Update_with_isDeleted_does_not_hide_the_todo()
     {
         // Arrange: sälj skapar en egen uppgift
-        var created = await ClientFor("salj").PostAsJsonAsync("/api/todos", new { title = "Ska inte kunna gömmas" });
+        var created = await (await ClientFor("salj")).PostAsJsonAsync("/api/todos", new { title = "Ska inte kunna gömmas" });
         var todo = await created.Content.ReadFromJsonAsync<TodoResponse>(Json);
 
         // Act: sälj ändrar den och skickar med borttagen-flaggan, som formuläret aldrig visar
-        await ClientFor("salj").PutAsJsonAsync(
+        await (await ClientFor("salj")).PutAsJsonAsync(
             $"/api/todos/{todo!.Id}", new { title = "Ska inte kunna gömmas", priority = "Normal", isDeleted = true });
 
         // Assert: uppgiften syns fortfarande i säljs lista

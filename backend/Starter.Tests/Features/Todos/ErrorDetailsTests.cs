@@ -16,8 +16,8 @@ public sealed class ErrorDetailsTests(ErrorDetailsTests.ProductionFactory factor
     [Trait("Abuse", "MB-5.1")]
     public async Task Unexpected_error_outside_development_returns_500_without_details()
     {
-        // Act: listan anropar repositoryt, som kraschar
-        var response = await factory.CreateClient().GetAsync("/api/todos");
+        // Act: en inloggad användare hämtar listan, och repositoryt kraschar
+        var response = await factory.WithTokenFor(Roles.Member, "salj").GetAsync("/api/todos");
 
         // Assert: 500, men inget om vad som gick fel eller hur appen är byggd
         Assert.Equal(HttpStatusCode.InternalServerError, response.StatusCode);

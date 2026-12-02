@@ -1,6 +1,6 @@
 namespace Starter.Tests.Features.Todos;
 
-public sealed class CorsTests(TodosApiTests.ApiFactory factory) : IClassFixture<TodosApiTests.ApiFactory>
+public sealed class CorsTests(ApiFactory factory) : IClassFixture<ApiFactory>
 {
     private async Task<HttpResponseMessage> GetFrom(string origin)
     {
