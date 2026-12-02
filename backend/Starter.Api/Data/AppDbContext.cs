@@ -12,6 +12,8 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : Ident
 
     public DbSet<Team> Teams => Set<Team>();
 
+    public DbSet<RefreshToken> RefreshTokens => Set<RefreshToken>();
+
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         // Identity's own tables (AspNetUsers, AspNetRoles, ...) are configured by the base class.
@@ -38,6 +40,15 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : Ident
             todo.HasKey(t => t.Id);
             todo.Property(t => t.Title).HasMaxLength(TodoRules.MaxTitleLength).IsRequired();
             todo.HasIndex(t => t.TeamId);
+        });
+
+        modelBuilder.Entity<RefreshToken>(token =>
+        {
+            token.HasKey(t => t.Id);
+            token.Property(t => t.TokenHash).HasMaxLength(64).IsRequired(); // SHA-256 as hex
+            token.HasIndex(t => t.TokenHash).IsUnique();
+            token.HasIndex(t => t.FamilyId);
+            token.HasOne(t => t.User).WithMany().HasForeignKey(t => t.UserId).OnDelete(DeleteBehavior.Cascade);
         });
 
         TeamSeed.Apply(modelBuilder);

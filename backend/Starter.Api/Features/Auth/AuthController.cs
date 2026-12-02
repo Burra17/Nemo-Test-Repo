@@ -11,7 +11,11 @@ namespace Starter.Api.Features.Auth;
 
 [ApiController]
 [Route("api/auth")]
-public sealed class AuthController(UserManager<AppUser> users, AppDbContext db, TokenIssuer tokens) : ControllerBase
+public sealed class AuthController(
+    UserManager<AppUser> users,
+    AppDbContext db,
+    TokenIssuer tokens,
+    RefreshTokenService refreshTokens) : ControllerBase
 {
     /// <summary>
     /// The same answer for unknown e-mail, wrong password and locked account, so nobody can find out which
@@ -52,7 +56,7 @@ public sealed class AuthController(UserManager<AppUser> users, AppDbContext db, 
     [AllowAnonymous]
     [EnableRateLimiting("auth")]
     [HttpPost("login")]
-    public async Task<IActionResult> Login(LoginRequest request)
+    public async Task<IActionResult> Login(LoginRequest request, CancellationToken cancellationToken)
     {
         var user = await users.FindByEmailAsync(request.Email);
         if (user is null || await users.IsLockedOutAsync(user))
@@ -69,11 +73,54 @@ public sealed class AuthController(UserManager<AppUser> users, AppDbContext db, 
 
         await users.ResetAccessFailedCountAsync(user);
 
+        var refreshToken = await refreshTokens.IssueAsync(user.Id, cancellationToken);
+        return Ok(await CreateResponseAsync(user, refreshToken));
+    }
+
+    /// <summary>
+    /// Swaps a refresh token for a new pair. Anonymous, because the access token has usually expired by now.
+    /// Unknown, expired, revoked and reused tokens all get the same empty 401.
+    /// </summary>
+    [AllowAnonymous]
+    [EnableRateLimiting("auth")]
+    [HttpPost("refresh")]
+    public async Task<IActionResult> Refresh(RefreshRequest request, CancellationToken cancellationToken)
+    {
+        var rotated = await refreshTokens.RotateAsync(request.RefreshToken, cancellationToken);
+        if (rotated is not { } next)
+        {
+            return Unauthorized();
+        }
+
+        // Role and team are read again from the database, so a changed role is in the next access token.
+        var user = await users.FindByIdAsync(next.UserId);
+        if (user is null || await users.IsLockedOutAsync(user))
+        {
+            return Unauthorized();
+        }
+
+        return Ok(await CreateResponseAsync(user, next.RefreshToken));
+    }
+
+    /// <summary>
+    /// Revokes the refresh token's chain. Always 204, so the answer never tells whether a token existed.
+    /// The access token keeps working until it expires (at most 15 minutes): nothing is stored about it.
+    /// </summary>
+    [AllowAnonymous]
+    [EnableRateLimiting("auth")]
+    [HttpPost("logout")]
+    public async Task<IActionResult> Logout(RefreshRequest request, CancellationToken cancellationToken)
+    {
+        await refreshTokens.RevokeAsync(request.RefreshToken, cancellationToken);
+        return NoContent();
+    }
+
+    private async Task<LoginResponse> CreateResponseAsync(AppUser user, string refreshToken)
+    {
         var role = (await users.GetRolesAsync(user)).SingleOrDefault() ?? Roles.Member;
         var teamSlug = await db.Teams.Where(t => t.Id == user.TeamId).Select(t => t.Slug).SingleAsync();
         var (accessToken, expiresAt) = tokens.CreateToken(user.Id, role, teamSlug);
-
-        return Ok(new LoginResponse(accessToken, expiresAt));
+        return new LoginResponse(accessToken, expiresAt, refreshToken);
     }
 
     /// <summary>

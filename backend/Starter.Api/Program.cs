@@ -52,6 +52,7 @@ builder.Services.AddOptions<JwtOptions>()
         $"Jwt:Key saknas eller är kortare än {JwtOptions.MinimumKeyBytes} byte. Sätt den med dotnet user-secrets.")
     .ValidateOnStart();
 builder.Services.AddSingleton<TokenIssuer>();
+builder.Services.AddScoped<RefreshTokenService>();
 builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer();
 builder.Services.AddOptions<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme)
     .Configure<IOptions<JwtOptions>, TimeProvider>((o, jwtOptions, time) =>

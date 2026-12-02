@@ -270,6 +270,30 @@ token ändå säger `Member` och `salj`.
 testet rött (`TeamLead`). Det är precis det misstaget mass assignment handlar om: en DTO som tar emot mer än den borde,
 och kod som litar på det.
 
+### Övning 12: refresh tokens som roteras (VG)
+
+Login svarar med `{ accessToken, expiresAt, refreshToken }`. Access token gäller 15 minuter och skickas med varje anrop.
+Refresh token används bara mot `POST /api/auth/refresh` för att få ett nytt par.
+
+- **Bara en hash sparas.** Tabellen `RefreshTokens` har `TokenHash` (SHA-256), aldrig råvärdet. Läcker databasen går
+  tokens inte att använda. SHA-256 räcker här till skillnad från lösenord: en refresh token är 32 slumpade byte och
+  går inte att gissa, hur snabb hashen än är.
+- **Rotation.** Varje användning markerar token som använd (`UsedAt`) och ger en ny i samma kedja (`FamilyId`).
+- **Återanvändning återkallar kedjan.** Dyker en redan använd token upp igen har någon en kopia. Servern kan inte veta
+  vem som är tjuven, så hela kedjan återkallas och båda måste logga in med lösenord igen.
+- **Absolut livslängd.** Kedjan dör 7 dagar efter inloggningen. Rotation förlänger den inte, så en stulen kedja kan inte
+  hållas vid liv för evigt.
+- **Logout** (`POST /api/auth/logout`) återkallar kedjan och svarar alltid 204, så svaret avslöjar inte om token fanns.
+  Access token fungerar till den går ut (högst 15 minuter), eftersom servern inte sparar något om den.
+- Okänd, utgången, återkallad och använd token ger samma tomma 401.
+
+Testerna i `RefreshTokenTests`: lyckad rotation, återanvänd token (nekas, och även den nya i kedjan dör), gränsvärdet
+(fungerar efter 6 dagar, nekas efter 8) och logout. **Mutationstest:** utan återkallning av kedjan blev
+återanvändningstestet rött, och med 7 nya dagar vid varje rotation blev gränsvärdestestet rött.
+
+Lokalt: databasen skapas med `EnsureCreated`, inte migrations, så ta bort `backend/Starter.Api/starter.db` en gång för att
+få den nya tabellen.
+
 ### Övning 13: tak för inloggningsförsök (VG)
 
 Rate limitern `"auth"` sitter på `login` och `register`: 5 försök per minut **per IP-adress** (konfigurerbart med
