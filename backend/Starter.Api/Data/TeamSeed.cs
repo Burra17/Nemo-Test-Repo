@@ -12,6 +12,9 @@ public static class TeamSeed
     // A fixed moment, so the seeded data is identical on every machine.
     private static readonly DateTimeOffset Created = new(2026, 11, 2, 8, 0, 0, TimeSpan.Zero);
 
+    /// <summary>Ekonomi's payroll run: the todo nobody outside Ekonomi may ever see.</summary>
+    public const int EkonomiPayrollId = 201;
+
     public static void Apply(ModelBuilder modelBuilder)
     {
         modelBuilder.Entity<Team>().HasData(
@@ -28,7 +31,7 @@ public static class TeamSeed
             Todo(103, 1, "Boka lunch med nytt prospekt", Priority.Low, new DateOnly(2026, 12, 5)),
 
             // Ekonomi har saker som inga andra team ska se.
-            Todo(201, 2, "Lönekörning december – granska innan utbetalning", Priority.High, new DateOnly(2026, 12, 20)),
+            Todo(EkonomiPayrollId, 2, "Lönekörning december – granska innan utbetalning", Priority.High, new DateOnly(2026, 12, 20)),
             Todo(202, 2, "Bonusunderlag ledningsgrupp (konfidentiellt)", Priority.High, new DateOnly(2026, 12, 15)),
             Todo(203, 2, "Byt lösenord till bankportalen", Priority.Normal, null),
 

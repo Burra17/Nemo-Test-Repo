@@ -14,6 +14,8 @@ public static class UserSeed
     [
         ("lead@salj.test", 1, Roles.TeamLead),
         ("anna@salj.test", 1, Roles.Member),
+        ("lead@ekonomi.test", 2, Roles.TeamLead),
+        ("olle@ekonomi.test", 2, Roles.Member),
     ];
 
     public static async Task ApplyAsync(IServiceProvider services, IConfiguration configuration, ILogger logger)

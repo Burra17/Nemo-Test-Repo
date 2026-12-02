@@ -1,8 +1,11 @@
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Time.Testing;
+using Starter.Api.Features.Auth;
 
 namespace Starter.Tests;
 
@@ -16,6 +19,12 @@ public static class TestUsers
 
     /// <summary>Member in Sälj.</summary>
     public const string SaljMember = "anna@salj.test";
+
+    /// <summary>TeamLead in Ekonomi.</summary>
+    public const string EkonomiLead = "lead@ekonomi.test";
+
+    /// <summary>Member in Ekonomi.</summary>
+    public const string EkonomiMember = "olle@ekonomi.test";
 }
 
 /// <summary>
@@ -38,6 +47,21 @@ public sealed class ApiFactory : WebApplicationFactory<Program>
         builder.UseSetting("Jwt:Audience", "starter-tests");
         builder.UseSetting("Seed:Password", TestUsers.Password);
         builder.ConfigureTestServices(services => services.AddSingleton<TimeProvider>(Clock));
+    }
+
+    /// <summary>
+    /// A client that has logged in for real through /api/auth/login, so the whole pipeline runs:
+    /// password check, token, signature and lifetime.
+    /// </summary>
+    public async Task<HttpClient> LoggedInAs(string email)
+    {
+        var client = CreateClient();
+        var login = await client.PostAsJsonAsync("/api/auth/login", new { email, password = TestUsers.Password });
+        login.EnsureSuccessStatusCode();
+
+        var body = await login.Content.ReadFromJsonAsync<LoginResponse>();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", body!.AccessToken);
+        return client;
     }
 
     protected override void Dispose(bool disposing)
