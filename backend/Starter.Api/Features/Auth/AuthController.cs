@@ -2,6 +2,7 @@ using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 using Starter.Api.Data;
 using Starter.Api.Domain;
@@ -20,6 +21,7 @@ public sealed class AuthController(UserManager<AppUser> users, AppDbContext db, 
     private static readonly object LoginFailed = new { message = "Fel e-post eller lösenord." };
 
     [AllowAnonymous]
+    [EnableRateLimiting("auth")]
     [HttpPost("register")]
     public async Task<IActionResult> Register(RegisterRequest request)
     {
@@ -48,6 +50,7 @@ public sealed class AuthController(UserManager<AppUser> users, AppDbContext db, 
     }
 
     [AllowAnonymous]
+    [EnableRateLimiting("auth")]
     [HttpPost("login")]
     public async Task<IActionResult> Login(LoginRequest request)
     {

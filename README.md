@@ -270,6 +270,26 @@ token ändå säger `Member` och `salj`.
 testet rött (`TeamLead`). Det är precis det misstaget mass assignment handlar om: en DTO som tar emot mer än den borde,
 och kod som litar på det.
 
+### Övning 13: tak för inloggningsförsök (VG)
+
+Rate limitern `"auth"` sitter på `login` och `register`: 5 försök per minut **per IP-adress** (konfigurerbart med
+`RateLimiting:AuthPermitLimit`). Per IP och inte en gemensam kvot, annars kan en angripare låsa ute alla från
+inloggningen med fem dåliga anrop i minuten. Testet `AuthRateLimitTests` visar att det sjätte försöket ger 429 med
+`Retry-After`, och blev rött när `[EnableRateLimiting("auth")]` togs bort. Lokalt med curl (sex fel lösenord i rad):
+
+```
+401 401 401 401 401 429
+```
+
+**Vad skyddar rate limitern mot som Identitys Lockout inte skyddar mot?**
+Lockout räknar fel per konto. Vid credential stuffing provar angriparen ett eller några lösenord på många olika konton,
+så inget enskilt konto når fem fel och Lockout märker ingenting. Rate limitern räknar alla försök från samma avsändare,
+oavsett konto. Lockout kan dessutom användas mot en användare: den som skriver fel lösenord fem gånger på Annas konto
+låser ute Anna. Rate limitern stoppar angriparen själv i stället.
+
+Bakom en proxy i drift (till exempel Azure) måste `ForwardedHeaders` slås på, annars ser alla anrop ut att komma från
+proxyns adress och delar på samma kvot.
+
 ### Vecka 4: vad överraskade mig?
 
 Det som överraskade mig mest var att ett tak på tre inloggningsförsök per minut kan kringgås genom att skicka hundra

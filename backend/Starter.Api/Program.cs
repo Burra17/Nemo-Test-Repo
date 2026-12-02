@@ -101,6 +101,7 @@ builder.Services.AddCors(options =>
         .WithMethods("GET", "POST", "PUT", "DELETE")));
 
 var searchPermitLimit = builder.Configuration.GetValue("RateLimiting:SearchPermitLimit", 60);
+var authPermitLimit = builder.Configuration.GetValue("RateLimiting:AuthPermitLimit", 5);
 builder.Services.AddRateLimiter(options =>
 {
     options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
@@ -120,6 +121,18 @@ builder.Services.AddRateLimiter(options =>
         factory: _ => new FixedWindowRateLimiterOptions
         {
             PermitLimit = searchPermitLimit,
+            Window = TimeSpan.FromMinutes(1),
+        }));
+
+    // Login and register: 5 attempts per minute per IP address. Identity's Lockout protects one account; this
+    // protects the endpoint, also against one password tried on a thousand accounts. Per IP and not one shared
+    // bucket, or an attacker could lock everyone out of the login with five bad requests a minute.
+    // (Behind a proxy in production, ForwardedHeaders must be on, or every request has the proxy's address.)
+    options.AddPolicy("auth", httpContext => RateLimitPartition.GetFixedWindowLimiter(
+        partitionKey: httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+        factory: _ => new FixedWindowRateLimiterOptions
+        {
+            PermitLimit = authPermitLimit,
             Window = TimeSpan.FromMinutes(1),
         }));
 });

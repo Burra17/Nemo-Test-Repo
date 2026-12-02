@@ -57,6 +57,8 @@ public sealed class ApiFactory : WebApplicationFactory<Program>
         builder.UseSetting("Jwt:Issuer", "starter-tests");
         builder.UseSetting("Jwt:Audience", "starter-tests");
         builder.UseSetting("Seed:Password", TestUsers.Password);
+        // The tests log in many times a minute. AuthRateLimitTests sets the real limit (5) itself.
+        builder.UseSetting("RateLimiting:AuthPermitLimit", "1000");
         builder.ConfigureTestServices(services => services.AddSingleton<TimeProvider>(Clock));
     }
 
