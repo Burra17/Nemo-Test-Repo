@@ -110,6 +110,30 @@ public sealed class AuthApiTests(ApiFactory factory) : IClassFixture<ApiFactory>
     }
 
     [Fact]
+    public async Task Register_with_extra_role_and_team_fields_still_gives_a_member_in_the_invite_codes_team()
+    {
+        // Arrange: en egen e-post, och en angripare som försöker välja roll och team själv
+        const string email = "smart@salj.test";
+
+        // Act: registrera med Säljs kod, men med extra fält som pekar på Ekonomi och TeamLead
+        var register = await _client.PostAsJsonAsync("/api/auth/register", new
+        {
+            email,
+            password = TestUsers.Password,
+            inviteCode = "SALJ-2026",
+            role = "TeamLead",
+            teamId = 2,
+            team = "ekonomi",
+        });
+
+        // Assert: registreringen lyckas, men servern ignorerar de extra fälten och bestämmer team och roll utifrån koden
+        Assert.Equal(HttpStatusCode.OK, register.StatusCode);
+        var token = new JsonWebTokenHandler().ReadJsonWebToken(await LoginAsync(email));
+        Assert.Equal("Member", token.GetClaim("role").Value);
+        Assert.Equal("salj", token.GetClaim("team").Value);
+    }
+
+    [Fact]
     public async Task Me_without_token_returns_401()
     {
         var response = await _client.GetAsync("/api/auth/me");

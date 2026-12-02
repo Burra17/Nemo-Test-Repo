@@ -242,6 +242,34 @@ och kan redan vara kopierad, så nyckeln måste bytas.
 kördes ensamma: i hela körningen hann rad 6 först radera Ekonomis lönekörning (det var ju just det felet), och sedan
 fanns den inte kvar att läcka. Testerna i en klass delar databas, så ett mutationstest ska läsas med det i minnet.
 
+**Bryt dig in igen** (curl mot den lokala appen, 2026-12-02, inloggad som `anna@salj.test` (Member) och
+`lead@salj.test` (TeamLead)):
+
+| | Attack | Svar | Varför |
+|---|---|---|---|
+| A | `GET /api/todos` utan token | 401 | Fallback-policyn kräver inloggning |
+| B | Säljs token + `X-Team: ekonomi` | 200, bara Säljs uppgifter (101–103) | Headern ignoreras, teamet kommer från token |
+| C | Token där jag själv ändrat `team` till `ekonomi` | 401 | Signaturen stämmer inte med den ändrade payloaden |
+| D | `GET /api/todos/201` (Ekonomi) som Member | 404 | Fel team, och 404 avslöjar inte att uppgiften finns |
+| D | `PUT /api/todos/201/done` som Member | 404 | Samma sak |
+| D | `DELETE /api/todos/201` som Member | 403 | Rollen kontrolleras först. Member får 403 på alla id, så inget läcker |
+| D | `DELETE /api/todos/201` som TeamLead i Sälj | 404 | Rätt roll men fel team |
+| E | `DELETE /api/todos/101` (Sälj) som Member | 403 | Rätt team men fel roll |
+| F | Token som är 16 minuter gammal | 401 | `exp` har passerat (15 min + 30 s `ClockSkew`). Samma token gav 200 direkt efter inloggningen |
+
+Alla rader gav rätt statuskod, så inget nytt hål hittades.
+
+### Övning 11: mass assignment vid registrering
+
+`RegisterRequest` har bara `Email`, `Password` och `InviteCode`. Servern väljer team från inbjudningskoden och ger alltid
+rollen Member. Skickar man med `"role": "TeamLead"`, `"teamId": 2` och `"team": "ekonomi"` kastas fälten tyst bort,
+och testet `Register_with_extra_role_and_team_fields_still_gives_a_member_in_the_invite_codes_team` bevisar att
+token ändå säger `Member` och `salj`.
+
+**Mutationstest:** med `string? Role` tillagt i `RegisterRequest` och `request.Role ?? Roles.Member` i controllern blev
+testet rött (`TeamLead`). Det är precis det misstaget mass assignment handlar om: en DTO som tar emot mer än den borde,
+och kod som litar på det.
+
 ### Vecka 4: vad överraskade mig?
 
 Det som överraskade mig mest var att ett tak på tre inloggningsförsök per minut kan kringgås genom att skicka hundra
