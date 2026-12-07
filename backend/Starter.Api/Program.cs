@@ -24,8 +24,17 @@ builder.Services.AddProblemDetails();
 builder.Services.AddSingleton(TimeProvider.System);
 
 builder.Services.AddHttpContextAccessor();
+// The configuration picks the database: SQLite locally, SQL Server in the container (Database:Provider=SqlServer).
+var databaseProvider = builder.Configuration["Database:Provider"] ?? "Sqlite";
+var connectionString = builder.Configuration.GetConnectionString("Default")
+    ?? throw new InvalidOperationException("ConnectionStrings:Default saknas.");
 builder.Services.AddDbContext<AppDbContext>(options =>
-    options.UseSqlite(builder.Configuration.GetConnectionString("Default")));
+{
+    if (databaseProvider == "SqlServer")
+        options.UseSqlServer(connectionString, sql => sql.EnableRetryOnFailure());
+    else
+        options.UseSqlite(connectionString);
+});
 // Users and roles in the database, with hashed passwords (PBKDF2) and lockout.
 builder.Services
     .AddIdentityCore<AppUser>(o =>
