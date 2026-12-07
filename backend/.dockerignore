@@ -1,0 +1,9 @@
+**/bin/
+**/obj/
+**/*.db
+**/appsettings.Development.json
+**/.vs/
+**/.vscode/
+BenchmarkDotNet.Artifacts/
+.git
+.env
