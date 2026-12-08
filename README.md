@@ -327,3 +327,34 @@ som aldrig går ut fungerar för alltid när den väl är stulen, eftersom serve
 Därför gäller våra tokens bara i 15 minuter.
 
 ([OWASP API2:2023 Broken Authentication](https://owasp.org/API-Security/editions/2023/en/0xa2-broken-authentication/))
+
+## Week 5: det fungerar på min dator
+
+### Övning 3: liten, utan skal och inte root
+
+| Image | Storlek |
+|---|---|
+| `mcr.microsoft.com/dotnet/sdk:10.0` (bygget) | 1,31 GB |
+| `mcr.microsoft.com/dotnet/aspnet:10.0` (vanlig runtime, utan app) | 351 MB |
+| `starter-api:dev` (chiseled-extra + appen) | 301 MB |
+
+Processen kör som UID 1654 (`docker top api`), och `docker exec -it api sh` ger `executable file not found`.
+Vi använder `aspnet:10.0-noble-chiseled-extra`, eftersom vanlig chiseled saknar tidszoner och appen då kraschar på
+`Europe/Stockholm`.
+
+### Övning 5: frontend i container
+
+`starter-web:dev` (nginx-unprivileged) är 90 MB. Inloggningen går till `http://localhost:8080/api/auth/login` med
+`Access-Control-Allow-Origin: http://localhost:8081`. Byggd med `VITE_API_URL=http://api:8080` når anropet aldrig
+fram: koden körs i webbläsaren, som inte kan slå upp containernamnet `api` (bara "provisional headers", inget svar).
+
+### Övning 6: Twelve-Factor Config
+
+1. Konfiguration är det som skiljer sig mellan miljöer, till exempel databasens adress, Jwt-nyckeln och API:ts adress.
+2. Den ska ligga i miljön och inte i koden, så att samma image kan köras i alla miljöer utan att byggas om, och så att
+   hemligheter aldrig hamnar i repot.
+3. Vite bryter mot regeln, eftersom `VITE_API_URL` bakas in i JavaScript-filerna när frontend-imagen byggs, så imagen
+   måste byggas om för varje adress. Det är okej, eftersom frontendens kod ändå körs i webbläsaren och kan läsas av vem
+   som helst: där får inget hemligt finnas, bara publika adresser.
+
+([The Twelve-Factor App: Config](https://12factor.net/config))
