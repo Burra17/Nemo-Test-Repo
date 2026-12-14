@@ -164,6 +164,9 @@ using (var scope = app.Services.CreateScope())
     // Good enough for a starter. A real project uses EF Core migrations instead.
     scope.ServiceProvider.GetRequiredService<AppDbContext>().Database.EnsureCreated();
 
+    // The roles are needed everywhere, also in production: registration gives new users the role Member.
+    await RoleSeed.ApplyAsync(scope.ServiceProvider);
+
     // Local users for trying the app out. Never in production.
     if (!app.Environment.IsProduction())
     {

@@ -4,9 +4,29 @@ using Starter.Api.Domain;
 namespace Starter.Api.Data;
 
 /// <summary>
-/// Creates the roles and a few local users at startup. Users go through <see cref="UserManager{TUser}"/>,
+/// Creates the roles at every startup. The app needs them in every environment: registration gives
+/// each new user the role Member.
+/// </summary>
+public static class RoleSeed
+{
+    public static async Task ApplyAsync(IServiceProvider services)
+    {
+        var roleManager = services.GetRequiredService<RoleManager<IdentityRole>>();
+        foreach (var role in Roles.All)
+        {
+            if (!await roleManager.RoleExistsAsync(role))
+            {
+                await roleManager.CreateAsync(new IdentityRole(role));
+            }
+        }
+    }
+}
+
+/// <summary>
+/// Creates a few local users at startup, never in production. Users go through <see cref="UserManager{TUser}"/>,
 /// so their passwords are hashed exactly like a real registration. The password comes from configuration
-/// (<c>Seed:Password</c>, set with dotnet user-secrets), never from the repository.
+/// (<c>Seed:Password</c>, set with dotnet user-secrets), never from the repository. Needs the roles from
+/// <see cref="RoleSeed"/>.
 /// </summary>
 public static class UserSeed
 {
@@ -20,15 +40,6 @@ public static class UserSeed
 
     public static async Task ApplyAsync(IServiceProvider services, IConfiguration configuration, ILogger logger)
     {
-        var roleManager = services.GetRequiredService<RoleManager<IdentityRole>>();
-        foreach (var role in Roles.All)
-        {
-            if (!await roleManager.RoleExistsAsync(role))
-            {
-                await roleManager.CreateAsync(new IdentityRole(role));
-            }
-        }
-
         var password = configuration["Seed:Password"];
         if (string.IsNullOrEmpty(password))
         {

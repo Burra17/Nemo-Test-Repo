@@ -1,0 +1,173 @@
+# En egen server (vecka 6)
+
+Spår B: lokal server i Multipass (`starter-server`, Ubuntu 24.04, 2 CPU, 4 GB minne, 20 GB disk).
+VM:ens adress är `10.97.0.88` (från `multipass info starter-server`). Den nås bara från min egen dator.
+
+## Övning 1: En server och en nyckel
+
+Servern är x86-64 med knappt 4 GB minne och 19 GB disk, så SQL Server kan köra där:
+
+```text
+ubuntu@starter-server:~$ whoami; hostname; uname -m; free -h; df -h /
+ubuntu
+starter-server
+x86_64
+               total        used        free      shared  buff/cache   available
+Mem:           3.8Gi       1.2Gi       147Mi        28Mi       2.8Gi       2.7Gi
+Swap:             0B          0B          0B
+Filesystem      Size  Used Avail Use% Mounted on
+/dev/sda1        19G  7.4G   11G  41% /
+```
+
+Serverns eget fingeravtryck, som jag jämförde med det ssh visade första gången jag loggade in:
+
+```text
+ubuntu@starter-server:~$ sudo ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub
+256 SHA256:X2d35ypUXf7qOhclOXKi1C50AEmgPZ2GyV2NTXZ7N5U root@starter-server (ED25519)
+```
+
+**Bevis med en annan nyckel:** en nyckel som servern inte känner till, skapad bara för testet och borttagen efteråt.
+
+```text
+PS C:\Users\andre> ssh -o IdentitiesOnly=yes -i "$env:TEMP\fel-nyckel" ubuntu@10.97.0.88
+ubuntu@10.97.0.88: Permission denied (publickey).
+```
+
+**Var finns din privata nyckel, och vad händer om du tappar bort den?**
+
+Den privata nyckeln ligger på min dator, i `C:\Users\andre\.ssh\id_ed25519`, och lämnar aldrig datorn. Servern har bara den publika nyckeln (`id_ed25519.pub`) i `~/.ssh/authorized_keys`. Den publika får alla se.
+
+Tappar jag bort den privata nyckeln kommer jag inte in med SSH längre, eftersom lösenord är avstängt. Den privata går inte att räkna fram från den publika. En ny nyckel med `ssh-keygen` hjälper inte heller förrän den publika delen ligger i `authorized_keys` på servern, och dit behövs en annan väg in: i spår B `multipass shell starter-server`, i spår A leverantörens webbkonsol.
+
+## Övning 2: Lås dörren
+
+**Bevis efter:** filen jag lade till, och de inställningar sshd faktiskt använder:
+
+```text
+ubuntu@starter-server:~$ cat /etc/ssh/sshd_config.d/00-starter.conf
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+PermitRootLogin no
+ubuntu@starter-server:~$ sudo sshd -T | grep -Ei "^(passwordauthentication|permitrootlogin)"
+permitrootlogin no
+passwordauthentication no
+```
+
+**Inloggning med lösenord:** servern nekar direkt, utan att ens fråga efter lösenordet.
+
+```text
+PS C:\Users\andre> ssh -o PubkeyAuthentication=no ubuntu@10.97.0.88
+ubuntu@10.97.0.88: Permission denied (publickey).
+```
+
+deploy får inte använda sudo:
+
+```text
+deploy@starter-server:/opt/starter$ sudo ufw status
+[sudo] password for deploy:
+sudo: a password is required
+```
+
+**Varför börjar filnamnet med 00?**
+
+sshd läser filerna i `/etc/ssh/sshd_config.d/` i bokstavsordning, och för de flesta inställningar gäller det **första** värdet den hittar. Med `00` läses vår fil före till exempel `50-cloud-init.conf`, som molnleverantörer och Multipass lägger in och som kan sätta `PasswordAuthentication yes`. Vår inställning vinner därför. Det är tvärtemot många andra program, där det sista värdet gäller, så jag kontrollerar resultatet med `sshd -T`.
+
+## Övning 3: Brandvägg
+
+```text
+ubuntu@starter-server:~$ sudo ufw status
+Status: active
+
+To                         Action      From
+--                         ------      ----
+22/tcp                     ALLOW       Anywhere
+80/tcp                     ALLOW       Anywhere
+443/tcp                    ALLOW       Anywhere
+22/tcp (v6)                ALLOW       Anywhere (v6)
+80/tcp (v6)                ALLOW       Anywhere (v6)
+443/tcp (v6)               ALLOW       Anywhere (v6)
+```
+
+**Bevis:** en tillfällig webbserver lyssnar på port 9000 (`python3 -m http.server 9000` på servern), men port 9000 är inte öppen i ufw. Från min dator:
+
+```text
+PS C:\Users\andre> curl.exe -m 5 http://10.97.0.88:9000
+curl: (28) Connection timed out after 5000 milliseconds
+```
+
+Inget svar alls, inte ens "connection refused": ufw kastar paketet, så webbservern ser aldrig anropet.
+
+**Vad är skillnaden mellan att en port är stängd och att inget lyssnar på den?**
+
+**Ingen lyssnar:** paketet når servern, men inget program har porten öppen, så servern svarar direkt med "connection refused". Port 6379 i Övning 4 är ett exempel.
+
+**Stängd i brandväggen:** paketet stoppas innan något program ser det. ufw kastar det utan att svara, så klienten väntar tills tiden går ut (`curl -m 5`). Det gäller port 9000, fast `python3 -m http.server` lyssnar där.
+
+Skillnaden spelar roll: en port där ingen lyssnar blir öppen så fort någon startar ett program på den. En brandväggsregel skyddar även då.
+
+## Övning 4: Docker på servern, och fällan
+
+`compose.yaml` från vecka 5 publicerar portar för db, api och web:
+
+```text
+deploy@starter-server:/opt/starter$ docker compose -f compose.yaml ps
+NAME            SERVICE   STATUS                    PORTS
+starter-api-1   api       Up 41 seconds             0.0.0.0:8080->8080/tcp, [::]:8080->8080/tcp
+starter-db-1    db        Up 51 seconds (healthy)   0.0.0.0:1433->1433/tcp, [::]:1433->1433/tcp
+starter-web-1   web       Up 41 seconds             0.0.0.0:8081->8080/tcp, [::]:8081->8080/tcp
+```
+
+Från min dator, fast ufw bara släpper in 22, 80 och 443:
+
+```text
+1433 ÖPPEN
+8080 ÖPPEN
+8081 ÖPPEN
+6379 stängd
+```
+
+`curl -m 5 http://10.97.0.88:8080/health` svarade `{"status":"ok"}`.
+
+**Varför skyddade inte ufw port 1433? Vad är lösningen?**
+
+`ports:` i compose får Docker att skriva egna regler direkt i iptables. Trafiken till en container vidarebefordras (FORWARD) och passerar aldrig de INPUT-regler som ufw sköter, så Dockers regler gäller före ufw. På en server med publik adress hade databasen stått öppen mot hela internet.
+
+Lösningen är inte en ufw-regel till, utan att **inte publicera porten**: inga `ports:` på db, api och web. De pratar med varandra i compose-nätverket, och bara proxyn har 80 och 443 (`compose.server.yaml`). Behöver jag själv nå databasen publicerar jag den bara på `127.0.0.1` och går in via en SSH-tunnel (Övning 13).
+
+## Övning 5: Reverse proxy och HTTPS
+
+`compose.server.yaml` publicerar bara proxyns portar (80 och 443). Samma test från min dator:
+
+```text
+1433 stängd
+8080 stängd
+8081 stängd
+6379 stängd
+```
+
+**Bevis:** <!-- docker compose -f compose.server.yaml ps, curl -i http://10.97.0.88/health, tunneladressen på telefonen -->
+
+### Fynd: registreringen gav 500 på servern
+
+Första registreringen via proxyn gav `500`. API:ts logg (`docker compose -f compose.server.yaml logs api`) visade:
+
+```text
+System.InvalidOperationException: Role MEMBER does not exist.
+   at Starter.Api.Features.Auth.AuthController.Register(RegisterRequest request) in /src/Starter.Api/Features/Auth/AuthController.cs:line 52
+```
+
+Rollerna skapades bara av `UserSeed`, som inte körs i Production. I containern är miljön Production, så rollerna fanns aldrig. Testerna kör som `Testing`, där seedern körs, så de märkte inget. Användaren hann dessutom sparas utan roll innan kraschen.
+
+Lagning: rött test först (`RegisterInProductionTests`, Production utan `Seed:Password`), sedan `RoleSeed` som skapar rollerna vid varje start, i alla miljöer. Testanvändarna skapas fortfarande bara utanför Production.
+
+**Varför behövs ingen CORS-inställning längre? Vilka tre saker kräver Caddy för att ordna certifikatet själv?**
+
+CORS gäller bara när sidan och API:t har olika origin (protokoll, värd eller port). Förut kom sidan från `:8081` och API:t låg på `:8080`, två olika origins. Nu kommer både sidan och `/api/*` från samma adress genom proxyn, eftersom `VITE_API_URL` är tom. Webbläsaren ser ett same-origin-anrop och frågar inte efter några CORS-headers.
+
+Caddy behöver tre saker för att ordna certifikatet själv:
+
+1. Ett **domännamn** som `SITE_ADDRESS`, inte en IP-adress.
+2. **DNS** som pekar domänen på serverns publika IP-adress, så att Let's Encrypt hittar rätt server.
+3. **Port 80 och 443 öppna utifrån** och lediga för Caddy, så att Let's Encrypt kan kontrollera att jag styr domänen.
+
+Volymen `caddy_data` måste också vara kvar, annars begärs nya certifikat vid varje start. I spår B har jag inget av de tre, därför står Cloudflare-tunneln för HTTPS.
