@@ -145,7 +145,35 @@ Lösningen är inte en ufw-regel till, utan att **inte publicera porten**: inga 
 6379 stängd
 ```
 
-**Bevis:** <!-- docker compose -f compose.server.yaml ps, curl -i http://10.97.0.88/health, tunneladressen på telefonen -->
+Bara proxyn har en pil (`0.0.0.0:80->80`, `0.0.0.0:443->443`). De andra visar bara sin interna port:
+
+```text
+deploy@starter-server:/opt/starter$ docker compose -f compose.server.yaml ps
+NAME              SERVICE   STATUS                    PORTS
+starter-api-1     api       Up 27 seconds             8080/tcp
+starter-cache-1   cache     Up 27 minutes             6379/tcp
+starter-db-1      db        Up 27 minutes (healthy)   1433/tcp
+starter-proxy-1   proxy     Up 27 minutes             0.0.0.0:80->80/tcp, [::]:80->80/tcp, 0.0.0.0:443->443/tcp, [::]:443->443/tcp, 443/udp, 2019/tcp
+starter-web-1     web       Up 27 minutes             8080/tcp
+```
+
+`/health` genom proxyn, från min dator. `Via: 1.1 Caddy` visar att svaret gick genom Caddy:
+
+```text
+PS C:\Users\andre> curl.exe -i http://10.97.0.88/health
+HTTP/1.1 200 OK
+Content-Type: application/json; charset=utf-8
+Server: Kestrel
+Via: 1.1 Caddy
+X-Content-Type-Options: nosniff
+X-Frame-Options: DENY
+
+{"status":"ok"}
+```
+
+Efter lagningen registrerade jag `andre2@salj.test` med `curl` mot `/api/auth/register` genom proxyn och loggade in i webbläsaren. I Network-fliken går inloggningen till samma adress som sidan kom ifrån: `POST http://10.97.0.88/api/auth/login` gav `200 OK` (Remote Address `10.97.0.88:80`, `Via: 1.1 Caddy`), och sedan gick `me` och `todos` till samma adress. Förut gick den till `http://localhost:8080`, en annan origin än sidan på `:8081`.
+
+**Tunneln:** `cloudflared tunnel --url http://localhost:80` på servern gav den tillfälliga adressen `https://pics-navigation-pad-pencil.trycloudflare.com`. Jag öppnade den på telefonen med wifi avstängt, alltså över mobildata utifrån, och appen visades med hänglås. Certifikatet är utfärdat av **WE1** (Google Trust Services), som Cloudflare använder. Det är Cloudflares certifikat och inte Caddys: HTTPS går mellan telefonen och Cloudflare, och tunneln för vidare trafiken till Caddy på port 80 i VM:en. Tunneln stängdes med Ctrl+C efteråt, så adressen fungerar inte längre.
 
 ### Fynd: registreringen gav 500 på servern
 
