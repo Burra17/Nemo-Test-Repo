@@ -1,0 +1,68 @@
+# Appen på servern: docker compose -f compose.server.yaml up -d --build
+# Lösenord och nycklar läses från .env på servern (se .env.example). .env checkas aldrig in.
+#
+# Bara proxyn publicerar portar. Allt annat nås bara inne i compose-nätverket,
+# så Dockers regler kan inte öppna databasen förbi ufw (fällan i compose.yaml).
+services:
+  db:
+    image: mcr.microsoft.com/mssql/server:2025-latest
+    restart: unless-stopped
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_SA_PASSWORD: ${MSSQL_SA_PASSWORD:?Sätt MSSQL_SA_PASSWORD i .env}
+    # inga ports: databasen nås bara av api, inne i compose-nätverket
+    volumes:
+      - sqldata:/var/opt/mssql
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P \"$$MSSQL_SA_PASSWORD\" -C -Q 'SELECT 1' || exit 1"]
+      interval: 10s
+      retries: 10
+      start_period: 30s
+
+  # API:t använder inte Redis än. Den finns med för portskanningen i Övning 11.
+  cache:
+    image: redis:8.8-alpine
+    restart: unless-stopped
+
+  api:
+    build: ./backend
+    restart: unless-stopped
+    environment:
+      Database__Provider: SqlServer
+      ConnectionStrings__Default: "Server=db;Database=Starter;User Id=sa;Password=${MSSQL_SA_PASSWORD};TrustServerCertificate=True"
+      Frontend__Origin: ${PUBLIC_URL:?Sätt PUBLIC_URL i .env}
+      Jwt__Key: ${JWT_KEY:?Sätt JWT_KEY i .env}
+    # inga ports: bara proxyn pratar med api
+    depends_on:
+      db:
+        condition: service_healthy
+
+  web:
+    build:
+      context: ./frontend
+      args:
+        VITE_API_URL: "" # tom: webbläsaren anropar samma adress som sidan kom ifrån
+    restart: unless-stopped
+    depends_on:
+      - api
+
+  proxy:
+    image: caddy:2.11-alpine
+    restart: unless-stopped
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS:?Sätt SITE_ADDRESS i .env}
+    ports:
+      - "80:80" # den enda vägen in: HTTP ...
+      - "443:443" # ... och HTTPS
+    volumes:
+      - ./caddy:/etc/caddy:ro
+      - caddy_data:/data # certifikaten. Får inte försvinna.
+      - caddy_config:/config
+    depends_on:
+      - api
+      - web
+
+volumes:
+  sqldata:
+  caddy_data:
+  caddy_config:

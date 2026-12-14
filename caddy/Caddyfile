@@ -1,0 +1,17 @@
+# SITE_ADDRESS kommer från .env på servern:
+#   Spår A: ett domännamn, t.ex. sara-demo.duckdns.org  -> Caddy ordnar HTTPS själv
+#   Spår B: :80                                         -> bara HTTP, tunneln står för HTTPS
+{$SITE_ADDRESS} {
+	# API:t och hälsokontrollen går till api-containern
+	handle /api/* {
+		reverse_proxy api:8080
+	}
+	handle /health {
+		reverse_proxy api:8080
+	}
+
+	# allt annat är React-appen
+	handle {
+		reverse_proxy web:8080
+	}
+}
