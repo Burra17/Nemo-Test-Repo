@@ -1,4 +1,4 @@
-# Appen på servern: docker compose -f compose.server.yaml up -d --build
+# Appen på servern: docker compose -f compose.server.yaml pull && docker compose -f compose.server.yaml up -d
 # Lösenord och nycklar läses från .env på servern (se .env.example). .env checkas aldrig in.
 #
 # Bara proxyn publicerar portar. Allt annat nås bara inne i compose-nätverket,
@@ -25,7 +25,8 @@ services:
     restart: unless-stopped
 
   api:
-    build: ./backend
+    # Byggd och testad av GitHub Actions (publish). IMAGE_TAG i .env väljer en viss commit, annars latest.
+    image: ghcr.io/burra17/starter-api:${IMAGE_TAG:-latest}
     restart: unless-stopped
     environment:
       Database__Provider: SqlServer
@@ -38,10 +39,8 @@ services:
         condition: service_healthy
 
   web:
-    build:
-      context: ./frontend
-      args:
-        VITE_API_URL: "" # tom: webbläsaren anropar samma adress som sidan kom ifrån
+    # Byggd med tom VITE_API_URL: webbläsaren anropar samma adress som sidan kom ifrån
+    image: ghcr.io/burra17/starter-web:${IMAGE_TAG:-latest}
     restart: unless-stopped
     depends_on:
       - api

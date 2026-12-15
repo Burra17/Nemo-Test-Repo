@@ -1,7 +1,7 @@
 # En egen server (vecka 6)
 
 Spår B: lokal server i Multipass (`starter-server`, Ubuntu 24.04, 2 CPU, 4 GB minne, 20 GB disk).
-VM:ens adress är `10.97.0.88` (från `multipass info starter-server`). Den nås bara från min egen dator.
+VM:ens adress var `10.97.0.88` (från `multipass info starter-server`) och blev `10.97.0.254` efter en omstart av datorn. Den nås bara från min egen dator. SSH frågade om den nya adressen, men fingeravtrycket var detsamma som i Övning 1 (`SHA256:X2d35yp...`), så det var samma server.
 
 ## Övning 1: En server och en nyckel
 
@@ -199,3 +199,36 @@ Caddy behöver tre saker för att ordna certifikatet själv:
 3. **Port 80 och 443 öppna utifrån** och lediga för Caddy, så att Let's Encrypt kan kontrollera att jag styr domänen.
 
 Volymen `caddy_data` måste också vara kvar, annars begärs nya certifikat vid varje start. I spår B har jag inget av de tre, därför står Cloudflare-tunneln för HTTPS.
+
+## Övning 6: Image till GHCR
+
+Jobbet `publish` i `.github/workflows/ci.yml` kör efter `CI OK`, bara vid push till veckans gren `exercise/vecka-6-server` (den servern kör, mitt `main` är tomt).
+
+**På pull requesten ([#39](https://github.com/Burra17/Nemo-Test-Repo/pull/39))** kördes Detect changes, Backend, Frontend och CI OK, men `Publish images` var *Skipped*: en PR ska inte kunna publicera något.
+
+**Efter merge** kördes `Publish images (api)` (32 s) och `Publish images (web)` (13 s), båda gröna.
+
+**Packages:** `starter-api` och `starter-web` har taggarna `latest` och `67d963fd337b83f9eec4e9442cdd751d60f175bc`, som är merge-committen för PR #39. Paketen blev publika direkt: de är kopplade till repot med etiketten `org.opencontainers.image.source`, och repot är publikt.
+
+**Bevis:** hämtat på servern, som aldrig har loggat in på ghcr.io:
+
+```text
+ubuntu@starter-server:~$ sudo docker pull ghcr.io/burra17/starter-api:latest
+latest: Pulling from burra17/starter-api
+...
+Digest: sha256:b00d553bca2712b622cc7c10ee4066a4f9a889b2c7e5eeeed1ce2a3903eaaae5
+Status: Downloaded newer image for ghcr.io/burra17/starter-api:latest
+ubuntu@starter-server:~$ sudo docker pull ghcr.io/burra17/starter-web:latest
+latest: Pulling from burra17/starter-web
+...
+Digest: sha256:63efe3362b19d5255f16708ab01573a524e7c147098ef4ab7877b99935c6a254
+Status: Downloaded newer image for ghcr.io/burra17/starter-web:latest
+```
+
+De flesta lager var `Already exists`: basimagerna (aspnet och nginx) fanns redan på servern sedan den byggde själv i måndags. Bara lagren med vår egen kod hämtades.
+
+**Vad får `GITHUB_TOKEN` göra i jobbet, och var bestäms det?**
+
+Bara det som står under `permissions:` i workflowen. Högst upp i `ci.yml` står `contents: read`, så alla jobb får bara läsa koden. Jobbet `publish` har egna `permissions:` med `contents: read` och `packages: write`: den får läsa koden och skriva paket till GHCR, men inte pusha kod, ändra issues eller röra andra repon. Ett jobb med egna `permissions:` ersätter standardvärdet helt, så allt som inte står där är `none`.
+
+Jag har aldrig skapat token själv. GitHub skapar den vid varje körning, och den slutar gälla när jobbet är klart, så en läckt token går inte att återanvända senare.
