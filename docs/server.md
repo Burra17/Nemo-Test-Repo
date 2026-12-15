@@ -232,3 +232,48 @@ De flesta lager var `Already exists`: basimagerna (aspnet och nginx) fanns redan
 Bara det som står under `permissions:` i workflowen. Högst upp i `ci.yml` står `contents: read`, så alla jobb får bara läsa koden. Jobbet `publish` har egna `permissions:` med `contents: read` och `packages: write`: den får läsa koden och skriva paket till GHCR, men inte pusha kod, ändra issues eller röra andra repon. Ett jobb med egna `permissions:` ersätter standardvärdet helt, så allt som inte står där är `none`.
 
 Jag har aldrig skapat token själv. GitHub skapar den vid varje körning, och den slutar gälla när jobbet är klart, så en läckt token går inte att återanvända senare.
+
+## Övning 7: Servern hämtar i stället för att bygga
+
+`compose.server.yaml` har `image: ghcr.io/burra17/starter-api:${IMAGE_TAG:-latest}` (och samma för web) i stället för `build:` ([#40](https://github.com/Burra17/Nemo-Test-Repo/pull/40)). På servern, som deploy:
+
+```text
+deploy@starter-server:/opt/starter$ time docker compose -f compose.server.yaml pull
+ ✔ Image ghcr.io/burra17/starter-web:latest         Pulled    2.6s
+ ✔ Image ghcr.io/burra17/starter-api:latest         Pulled    6.0s
+real    0m6.121s
+
+deploy@starter-server:/opt/starter$ time docker compose -f compose.server.yaml up -d
+ ✔ Container starter-db-1    Healthy    0.5s
+ ✔ Container starter-api-1   Started    0.6s
+ ✔ Container starter-web-1   Started    0.4s
+real    0m0.884s
+```
+
+Pull + up tog **7 sekunder**. `up -d --build` i måndags tog flera minuter, eftersom servern körde `dotnet restore`, `dotnet publish` och `npm ci` själv.
+
+```text
+deploy@starter-server:/opt/starter$ docker compose -f compose.server.yaml images
+CONTAINER           REPOSITORY                       TAG                 IMAGE ID            SIZE
+starter-api-1       ghcr.io/burra17/starter-api      latest              1f9c52c68c82        404MB
+starter-cache-1     redis                            8.8-alpine          4b830f6ad718        164MB
+starter-db-1        mcr.microsoft.com/mssql/server   2025-latest         8b39805405ae        2.2GB
+starter-proxy-1     caddy                            2.11-alpine         003a97808e78        91.7MB
+starter-web-1       ghcr.io/burra17/starter-web      latest              cfee8ed2c4bd        90.4MB
+```
+
+api och web kommer nu från ghcr.io. db, cache och proxy är färdiga images från Microsoft och Docker Hub, som förut.
+
+**Bevis:** `curl.exe -i http://10.97.0.254/health` gav `200 OK` med `Via: 1.1 Caddy`, och jag loggade in i webbläsaren med `andre2@salj.test`, som jag registrerade i måndags: `POST http://10.97.0.254/api/auth/login` gav `200 OK`, sedan `me` och `todos`.
+
+**Varför finns användaren kvar?**
+
+Användaren ligger i databasen, och SQL Server sparar sina filer i volymen `sqldata` (`/var/opt/mssql`), utanför containrarna. När api byttes ut mot en ny image rördes varken db-containern eller volymen. Containrar ska gå att slänga, data ligger i volymer. Användaren försvinner bara om volymen tas bort, till exempel med `docker compose down -v`.
+
+**Nämn två skäl till att servern inte ska bygga själv.**
+
+1. **Det som testades är det som körs.** CI bygger, testar och publicerar en image med SHA-tagg. Bygger servern själv blir det ett nytt bygge, kanske med andra paketversioner, som aldrig har testats.
+2. **Servern blir mindre och säkrare.** Den behöver ingen SDK, inget npm och inte minnet och tiden ett bygge tar. Ett bygge hämtar och kör kod från internet (NuGet, `npm ci`), och det ska inte ske på produktionsservern.
+
+Dessutom blir rollback enkelt: en äldre SHA-tagg finns redan i registret (Övning 10).
+
