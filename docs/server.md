@@ -385,7 +385,7 @@ Felet är inte "connection refused" utan att namnet `api` inte går att slå upp
 
 **När api senast startade** (`docker compose -f compose.server.yaml logs api`):
 
-<!-- tidsstämplar -->
+Appens egna rader (`Now listening on: http://[::]:8080`, `Application started`) saknar tidsstämpel. Med `docker compose -f compose.server.yaml logs -t api` får varje rad Dockers tid. Timerns journal visar ändå när api senast startade efter att jag stoppat den: `Dec 16 11:31:58 ... Container starter-api-1 Started`.
 
 **SSH-inloggningar** (`sudo journalctl -u ssh.service`). Min VM nås inte från internet, så alla försök kommer från min egen dator (`10.97.0.1`), med min nyckel (`SHA256:KMMmODu5...`). På en server med publik adress (spår A) hade här funnits försök från hela världen:
 
@@ -401,4 +401,54 @@ Dec 16 11:30:56 starter-server sshd[91369]: Accepted publickey for ubuntu from 1
 | "Sidan är vit" | Först proxyn: `docker compose -f compose.server.yaml logs proxy`. Ger den 502 visar `ps` om api eller web är nere, och `logs api` eller `logs web` varför, t.ex. ett exception vid start. Felet kan också ligga i webbläsaren: Console och Network (F12). |
 | "Jag kommer inte in med SSH" | Serverns journal: `sudo journalctl -u ssh.service` (`Failed publickey`, `Invalid user`). Kommer jag inte in alls behövs en annan väg in (`multipass shell`, leverantörens konsol). På min dator visar `ssh -v` vilken nyckel som erbjuds och var det stannar. |
 | "Den nya versionen kom aldrig ut" | Först GitHub Actions: blev `Publish images` grön? Sedan timerns journal, `journalctl -u starter-deploy.service`: "ny version driftsatt", "ingen ändring" eller ett fel (`git pull`, `denied` från GHCR). Sist `docker compose -f compose.server.yaml images`: vilken image kör faktiskt? |
+
+## Övning 10: Rollback
+
+1. Versionen som fungerade: `2a25518323d01000e707f695c5282ef4541df491` (merge av [#42](https://github.com/Burra17/Nemo-Test-Repo/pull/42), rubriken "Logga in på Starter").
+2. Trasig version med flit: rubriken "TRASIG VERSION" ([#44](https://github.com/Burra17/Nemo-Test-Repo/pull/44)). Testerna var gröna, felet syntes först på sidan. Timern driftsatte den.
+3. Rollback utan att laga felet först, som deploy och sedan som ubuntu:
+
+```text
+deploy@starter-server:/opt/starter$ echo "IMAGE_TAG=2a25518323d01000e707f695c5282ef4541df491" >> .env
+ubuntu@starter-server:~$ sudo systemctl start starter-deploy.service
+ubuntu@starter-server:~$ journalctl -u starter-deploy.service -n 12 --no-pager
+Dec 16 12:02:08 starter-server starter-deploy[97088]:  Container starter-api-1 Started
+Dec 16 12:02:08 starter-server starter-deploy[97088]:  Container starter-web-1 Started
+Dec 16 12:02:08 starter-server starter-deploy[97024]: 2026-12-16T12:02:08+01:00 ny version driftsatt (tagg: enligt .env, annars latest)
+```
+
+Rollbacken tog **några sekunder**. Den gamla imagen fanns redan på servern, så inget behövde byggas eller hämtas. Den gamla rubriken var tillbaka, och api och web kör SHA:n från steg 1:
+
+```text
+deploy@starter-server:/opt/starter$ docker compose -f compose.server.yaml images
+CONTAINER           REPOSITORY                       TAG                                        IMAGE ID
+starter-api-1       ghcr.io/burra17/starter-api      2a25518323d01000e707f695c5282ef4541df491   c8a77bda0846
+starter-web-1       ghcr.io/burra17/starter-web      2a25518323d01000e707f695c5282ef4541df491   95e801b844cb
+```
+
+Timern läser `IMAGE_TAG` vid varje körning, så den höll kvar den gamla versionen fast `latest` fortfarande var trasig.
+
+4. Framåt igen: rubriken lagad i [#45](https://github.com/Burra17/Nemo-Test-Repo/pull/45). När publish var klar tog jag bort raden `IMAGE_TAG` ur `.env` (`sed -i '/^IMAGE_TAG=/d' .env`), och servern följer `latest` igen:
+
+```text
+deploy@starter-server:/opt/starter$ docker compose -f compose.server.yaml images
+CONTAINER           REPOSITORY                       TAG                 IMAGE ID
+starter-api-1       ghcr.io/burra17/starter-api      latest              472f01b34812
+starter-web-1       ghcr.io/burra17/starter-web      latest              893d906bffea
+```
+
+**Finns användarna kvar efter rollbacken? Varför?**
+
+Ja. Rollbacken byter bara images för api och web. Användarna ligger i databasen, i volymen `sqldata`, och varken db-containern eller volymen rördes: scriptet kör bara `pull api web`, och db hade ingen ny image. `andre2@salj.test` finns kvar. Containrar går att slänga, data ligger i volymer.
+
+**Varför backar vi till en SHA och inte till latest? Vad backar INTE när du backar koden?**
+
+`latest` är en etikett som flyttas: under hela rollbacken pekade den på den trasiga versionen. SHA-taggen pekar alltid på exakt den image som byggdes och testades från just den committen, och den går att spåra tillbaka till koden.
+
+Det som inte backar:
+
+- **Databasen.** Data och schema stannar. Har den nya versionen ändrat schemat måste den gamla koden klara det nya, därför görs ändringar i databasen i små steg som är bakåtkompatibla.
+- **`.env` och hemligheter.** En inställning som en ny version krävde ligger kvar.
+- **Det som redan har hänt utanför appen**, t.ex. skickade mejl eller anrop till andra system.
+- **`latest` i registret**, som pekar på den trasiga versionen tills en lagning publiceras.
 
