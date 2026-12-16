@@ -33,7 +33,7 @@ export function LoginPage({ onLoggedIn }: Props) {
 
   return (
     <main>
-      <h1>Logga in</h1>
+      <h1>Logga in på Starter</h1>
       <form onSubmit={handleSubmit}>
         <label htmlFor="email">E-post</label>
         <input
