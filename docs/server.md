@@ -277,3 +277,128 @@ Användaren ligger i databasen, och SQL Server sparar sina filer i volymen `sqld
 
 Dessutom blir rollback enkelt: en äldre SHA-tagg finns redan i registret (Övning 10).
 
+## Övning 8: Servern driftsätter själv (spår B)
+
+Spår B hämtar: servern frågar själv GHCR var femte minut. Ingen utifrån ansluter till servern, och GitHub har ingen nyckel till den.
+
+- `/usr/local/bin/starter-deploy` ägs av root (`-rwxr-xr-x 1 root root`), så deploy kan köra scriptet men inte skriva om det.
+- `/etc/systemd/system/starter-deploy.service` kör scriptet som deploy.
+- `/etc/systemd/system/starter-deploy.timer` kör servicen 2 minuter efter start och sedan var femte minut.
+
+**Första körningen för hand**, som deploy. Den hämtade `latest` som byggdes efter PR #41:
+
+```text
+ubuntu@starter-server:~$ sudo -iu deploy /usr/local/bin/starter-deploy
+ ✔ Image ghcr.io/burra17/starter-web:latest Pulled    2.6s
+ ✔ Image ghcr.io/burra17/starter-api:latest Pulled    6.9s
+ ✔ Container starter-db-1    Healthy
+ ✔ Container starter-api-1   Started
+ ✔ Container starter-web-1   Started
+2026-12-16T10:58:59+01:00 ny version driftsatt (tagg: enligt .env, annars latest)
+```
+
+**Med en ogiltig tagg:**
+
+```text
+ubuntu@starter-server:~$ sudo -iu deploy /usr/local/bin/starter-deploy "latest; whoami"
+Ogiltig tagg, avbryter.
+```
+
+**Vad händer, och varför är det viktigt?**
+
+Scriptet avvisar taggen direkt och gör ingenting mer, eftersom den inte är exakt 40 tecken av `0-9` och `a-f`. Det är viktigt för att taggen är text utifrån: i spår A kommer den från GitHub över SSH (`SSH_ORIGINAL_COMMAND`). Utan kontrollen skulle den som kommer åt nyckeln, eller lyckas ändra workflowen, kunna skicka in `; cat .env` eller `; rm -rf /opt/starter`. Det är samma princip som mot SQL-injektion i vecka 3: lita aldrig på indata, och släpp bara igenom det som uttryckligen är tillåtet (allowlist) i stället för att försöka stoppa det farliga. I spår B skickar timern ingen tagg, men jag kör scriptet med tagg för hand vid rollback, så kontrollen skyddar även mot mina egna stavfel.
+
+**Timern:**
+
+```text
+ubuntu@starter-server:~$ systemctl list-timers starter-deploy.timer
+NEXT                            LEFT    LAST                        PASSED UNIT                 ACTIVATES
+Wed 2026-12-16 11:05:29 CET     4min 53s Wed 2026-12-16 11:00:29 CET 6s ago starter-deploy.timer starter-deploy.service
+```
+
+Utan något nytt i registret gör scriptet ingenting:
+
+```text
+Dec 16 11:00:44 starter-server starter-deploy[87688]: 2026-12-16T11:00:44+01:00 ingen ändring
+```
+
+**Bevis:** jag ändrade rubriken på inloggningssidan till "Logga in på Starter" ([#42](https://github.com/Burra17/Nemo-Test-Repo/pull/42)) och loggade inte in på servern.
+
+| Vad | Klockslag |
+|---|---|
+| Merge, CI startar | 11:15:07 |
+| `Publish images (api)` klar, allt finns på GHCR | 11:17:30 |
+| Timern hämtar den nya versionen | 11:21:24 |
+| Rubriken syns på `http://10.97.0.254/` | 11:21 |
+
+```text
+Dec 16 11:21:24 starter-server starter-deploy[89377]: 2026-12-16T11:21:24+01:00 ny version driftsatt (tagg: enligt .env, annars latest)
+```
+
+Från merge till synlig ändring tog det **ungefär 6 minuter**: drygt 2 minuter för CI och publish, sedan väntan på nästa timerkörning. Timern körde 11:16, strax innan publish var klar, så ändringen kom med körningen 11:21. Det är priset för att hämta: upp till ett intervall (5 minuter) extra. I spår A hade GitHub knuffat ut versionen direkt efter publish.
+
+## Övning 9: Hälsokontroll och loggar
+
+GitHub når inte min VM i spår B, så hälsokontrollen körs från min dator: [`scripts/halsokontroll.ps1`](../scripts/halsokontroll.ps1) anropar `/health` genom proxyn med `curl --fail --retry`, samma väg som en användare tar.
+
+```text
+PS> powershell -File scripts/halsokontroll.ps1
+{"status":"ok"}
+2026-12-16T11:24:24 OK: http://10.97.0.254/health svarar 200
+```
+
+**Bevis att kontrollen fungerar:** jag stoppade api med flit (`docker compose -f compose.server.yaml stop api`). Proxyn lever men når inte api, och svarar 502:
+
+```text
+PS> curl.exe --fail -i http://10.97.0.254/health
+HTTP/1.1 502 Bad Gateway
+Server: Caddy
+Content-Length: 0
+
+curl: (22) The requested URL returned error: 502
+```
+
+`--fail` gör att curl räknar 502 som ett fel (exit 22). Utan `--fail` hade curl nöjt sig med att ett svar kom.
+
+**Vad hände med api vid nästa driftsättning?** Timern körde av en slump samtidigt, och startade api igen:
+
+```text
+Dec 16 11:31:56 starter-server systemd[1]: Starting starter-deploy.service - Hämta och starta senaste versionen av Starter...
+Dec 16 11:31:58 starter-server starter-deploy[91682]:  Container starter-api-1 Starting
+Dec 16 11:31:58 starter-server starter-deploy[91682]:  Container starter-api-1 Started
+Dec 16 11:31:58 starter-server starter-deploy[91619]: 2026-12-16T11:31:58+01:00 ingen ändring
+```
+
+`docker compose up -d` ser till att allt i `compose.server.yaml` kör. api skulle köra men var stoppad, så den startades, fast ingen ny image fanns. Timern fungerar alltså också som en enkel självläkning. Scriptet skrev ändå "ingen ändring", eftersom det bara jämför images och inte om containrar har startats om.
+
+Hälsoskriptet, som jag startade direkt efter 502:an, svarade OK 11:32:04: det försökte igen var femte sekund och fick svar när api var uppe. Retry behövs efter en driftsättning, eftersom api behöver några sekunder på sig, men den kan också dölja ett kort avbrott.
+
+### Hitta i loggarna
+
+**Proxyns rad för mitt anrop till `/health`** (`docker compose -f compose.server.yaml logs proxy`). Caddy loggar inte lyckade anrop med min Caddyfile, men felen loggas. `ts` 1797417116 är 11:31:56, samma sekund som min 502:
+
+```text
+proxy-1  | {"level":"error","ts":1797417116.5283053,"logger":"http.log.error","msg":"dial tcp: lookup api on 127.0.0.11:53: server misbehaving","request":{"remote_ip":"10.97.0.1","method":"GET","host":"10.97.0.254","uri":"/health","headers":{"User-Agent":["curl/8.23.0"]}},"status":502}
+```
+
+Felet är inte "connection refused" utan att namnet `api` inte går att slå upp: Dockers inbyggda DNS (`127.0.0.11`) svarar bara för containrar som kör, och api var stoppad.
+
+**När api senast startade** (`docker compose -f compose.server.yaml logs api`):
+
+<!-- tidsstämplar -->
+
+**SSH-inloggningar** (`sudo journalctl -u ssh.service`). Min VM nås inte från internet, så alla försök kommer från min egen dator (`10.97.0.1`), med min nyckel (`SHA256:KMMmODu5...`). På en server med publik adress (spår A) hade här funnits försök från hela världen:
+
+```text
+Dec 16 05:56:16 starter-server sshd[72675]: Accepted publickey for ubuntu from 10.97.0.1 port 65170 ssh2: ED25519 SHA256:KMMmODu5oATDV1AHiXBHnKHPg+Jw/X8Lq/3idTPd1pk
+Dec 16 11:30:56 starter-server sshd[91369]: Accepted publickey for ubuntu from 10.97.0.1 port 51482 ssh2: ED25519 SHA256:KMMmODu5oATDV1AHiXBHnKHPg+Jw/X8Lq/3idTPd1pk
+```
+
+**Vilken logg tittar jag i?**
+
+| Problem | Logg |
+|---|---|
+| "Sidan är vit" | Först proxyn: `docker compose -f compose.server.yaml logs proxy`. Ger den 502 visar `ps` om api eller web är nere, och `logs api` eller `logs web` varför, t.ex. ett exception vid start. Felet kan också ligga i webbläsaren: Console och Network (F12). |
+| "Jag kommer inte in med SSH" | Serverns journal: `sudo journalctl -u ssh.service` (`Failed publickey`, `Invalid user`). Kommer jag inte in alls behövs en annan väg in (`multipass shell`, leverantörens konsol). På min dator visar `ssh -v` vilken nyckel som erbjuds och var det stannar. |
+| "Den nya versionen kom aldrig ut" | Först GitHub Actions: blev `Publish images` grön? Sedan timerns journal, `journalctl -u starter-deploy.service`: "ny version driftsatt", "ingen ändring" eller ett fel (`git pull`, `denied` från GHCR). Sist `docker compose -f compose.server.yaml images`: vilken image kör faktiskt? |
+
