@@ -10,7 +10,10 @@ services:
     environment:
       ACCEPT_EULA: "Y"
       MSSQL_SA_PASSWORD: ${MSSQL_SA_PASSWORD:?Sätt MSSQL_SA_PASSWORD i .env}
-    # inga ports: databasen nås bara av api, inne i compose-nätverket
+    # Bara på serverns 127.0.0.1: ingen utifrån når porten, varken via ufw eller förbi den.
+    # Jag når databasen från min dator genom en SSH-tunnel (Övning 13).
+    ports:
+      - "127.0.0.1:1433:1433"
     volumes:
       - sqldata:/var/opt/mssql
     healthcheck:
