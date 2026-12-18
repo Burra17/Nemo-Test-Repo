@@ -3,6 +3,44 @@
 Spår B: lokal server i Multipass (`starter-server`, Ubuntu 24.04, 2 CPU, 4 GB minne, 20 GB disk).
 VM:ens adress var `10.97.0.88` (från `multipass info starter-server`) och blev `10.97.0.254` efter en omstart av datorn. Den nås bara från min egen dator. SSH frågade om den nya adressen, men fingeravtrycket var detsamma som i Övning 1 (`SHA256:X2d35yp...`), så det var samma server.
 
+## Säkerhetsrapport
+
+Sammanfattning av veckan. Bevisen finns i övningarna nedan.
+
+**Så ser servern ut utifrån** (nmap, alla 65 535 TCP-portar, Övning 11):
+
+| Port | Status | Vad |
+|---|---|---|
+| 22 | öppen | SSH, bara med nyckel |
+| 80 | öppen | Caddy, enda vägen in till appen |
+| alla andra | `filtered` | ufw kastar paketen. Databasen, Redis, api och web syns inte |
+
+**Veckans checklista:**
+
+| Krav | Status | Bevis |
+|---|---|---|
+| Inloggning med nyckel | ✅ | Övning 1–2 |
+| Lösenord och root avstängda | ✅ | `00-starter.conf`, `Permission denied (publickey)` (Övning 2) |
+| nmap visar bara 22 och 80 (spår B) | ✅ | Övning 11 |
+| `/health` över HTTPS | ✅ | tunnel, certifikat från WE1 (Övning 5) |
+| Inga hemligheter i repot | ✅ | bara `.env.example` med tomma värden |
+| `.env` har rättigheterna 600 | ✅ | `-rw------- 1 deploy deploy ... /opt/starter/.env`: bara deploy kan läsa och skriva |
+| merge → GHCR → servern utan inloggning | ✅ | publish-jobbet och deploy-timern (Övning 6–8) |
+| Rollback gjord | ✅ | `IMAGE_TAG=<SHA>`, några sekunder (Övning 10) |
+| Säkerhetsheaders, inga versionsnummer | ✅ | Övning 12 |
+| Automatiska säkerhetsuppdateringar | ✅ | `unattended-upgrades` (Övning 12) |
+| Databasen bara via SSH-tunnel (VG) | ✅ | `127.0.0.1:1433`, SSMS genom tunneln (Övning 13) |
+
+**Risker som finns kvar:**
+
+1. **Bara HTTP fram till tunneln.** I spår B finns ingen domän och därför ingen HSTS. Okej på en lokal VM, inte i riktig drift.
+2. **Appen ansluter som `sa`.** Det är databasens superanvändare. I riktig drift får appen en egen användare med bara de rättigheter den behöver.
+3. **Redis saknar lösenord.** Okej bara så länge porten aldrig publiceras; Övning 11 visar vad som händer annars.
+4. **Images för databasen, Redis och Caddy** uppdateras inte av `unattended-upgrades`. Det kräver en ny tagg i compose och en ny `pull`.
+5. **DNS i Hyper-V kan hänga sig** (hände i Övning 12). Då står timern still utan att larma, och hälsokontrollen märker det inte eftersom den gamla versionen fortfarande svarar.
+
+**Över jul:** servern stängs av med `multipass stop starter-server`. Ingen övervakar den, och en server som ingen tittar på ska inte stå igång. Allt finns kvar (volymer, `.env`, images). Efter jul: `multipass start starter-server`, kontrollera IP-adressen med `multipass list`, och `unattended-upgrades` installerar det som har kommit under tiden.
+
 ## Övning 1: En server och en nyckel
 
 Servern är x86-64 med knappt 4 GB minne och 19 GB disk, så SQL Server kan köra där:
@@ -451,4 +489,188 @@ Det som inte backar:
 - **`.env` och hemligheter.** En inställning som en ny version krävde ligger kvar.
 - **Det som redan har hänt utanför appen**, t.ex. skickade mejl eller anrop till andra system.
 - **`latest` i registret**, som pekar på den trasiga versionen tills en lagning publiceras.
+
+## Övning 11: Skanna min egen server
+
+Från min dator, bara mot min egen VM. nmap 7.80 på Windows kunde inte skicka egna paket över Hyper-V-kortet (`dnet: Failed to open device eth6`), så jag skannade med vanliga TCP-anslutningar: `-sT --unprivileged`.
+
+**Alla TCP-portar:**
+
+```text
+PS> nmap -Pn -sT --unprivileged -T5 --max-retries 0 --min-rate 3000 --max-rtt-timeout 100ms -p1-65535 10.97.0.254
+Starting Nmap 7.80 at 2026-12-18 10:59
+Host is up (0.00032s latency).
+Not shown: 65533 filtered ports
+PORT   STATE SERVICE
+22/tcp open  ssh
+80/tcp open  http
+Nmap done: 1 IP address (1 host up) scanned in 675.62 seconds
+```
+
+Av 65 535 portar svarar bara 22 och 80, precis som det ska vara i spår B. Skanningen startade efter att fällan var stängd. Med vanliga inställningar beräknades den ta 45 minuter: ufw kastar paketen utan att svara, så nmap måste vänta ut varje stängd port.
+
+**Vad svarar på de öppna portarna:**
+
+```text
+PS> nmap -Pn -sT --unprivileged -sV -p 22,80,443 10.97.0.254
+PORT    STATE    SERVICE VERSION
+22/tcp  open     ssh     OpenSSH 9.6p1 Ubuntu 3ubuntu13.20 (Ubuntu Linux; protocol 2.0)
+80/tcp  open     http    nginx 1.30.6
+443/tcp filtered https
+```
+
+Port 80 är Caddy, men Caddy skickar vidare `Server: nginx/1.30.6` från web-containern. Den som skannar ser alltså webbserver och version (åtgärdas i Övning 12). 443 svarar inte: i spår B har Caddy ingen domän och lyssnar bara på 80.
+
+**1. Databasen, Redis, api och web, uttryckligen:**
+
+```text
+PS> nmap -Pn -sT --unprivileged -p 1433,6379,8080,8081 10.97.0.254
+PORT     STATE    SERVICE
+1433/tcp filtered ms-sql-s
+6379/tcp filtered redis
+8080/tcp filtered http-proxy
+8081/tcp filtered blackice-icecap
+```
+
+**2. Fällan öppnad med flit.** Timern pausad (`systemctl stop starter-deploy.timer`, annars hade nästa `up -d` stängt fällan), och en fil bara på servern, `compose.trap.yaml`, med `ports: - "6379:6379"` på cache:
+
+```text
+deploy@starter-server:/opt/starter$ docker compose -f compose.server.yaml -f compose.trap.yaml up -d cache
+PS> nmap -Pn -sT --unprivileged -p 6379 10.97.0.254
+PORT     STATE SERVICE
+6379/tcp open  redis
+```
+
+**3. Fällan stängd igen** (`up -d cache` med bara `compose.server.yaml`, `compose.trap.yaml` borttagen, timern startad):
+
+```text
+PS> nmap -Pn -sT --unprivileged -p 6379 10.97.0.254
+PORT     STATE    SERVICE
+6379/tcp filtered redis
+```
+
+**Skillnaden:** ufw-reglerna var desamma hela tiden. Det enda som ändrades var en rad `ports:` i compose. Med den lägger Docker in egna regler före ufw, och Redis, som saknar lösenord som standard, blev nåbar för alla som når servern. Utan den svarar ingen på porten utifrån (`filtered`: ufw kastar paketen). Samma fälla som med databasen i Övning 4, nu bevisad med nmap.
+
+## Övning 12: HTTPS, headers och uppdateringar
+
+**HTTP till HTTPS:** gäller inte spår B. Caddy har ingen domän och lyssnar bara på port 80, och HTTPS står tunneln för. I spår A skickar Caddy själv vidare `http://` till `https://` med `308 Permanent Redirect`.
+
+**Headers före** ([#48](https://github.com/Burra17/Nemo-Test-Repo/pull/48)). React-sidan från nginx saknade säkerhetsheaders, och båda svaren avslöjade programvara och version:
+
+```text
+PS> curl.exe -sI http://10.97.0.254/
+HTTP/1.1 200 OK
+Content-Type: text/html
+Server: nginx/1.30.6
+Via: 1.1 Caddy
+
+PS> curl.exe -sI http://10.97.0.254/health
+HTTP/1.1 401 Unauthorized
+Server: Kestrel
+Via: 1.1 Caddy
+Www-Authenticate: Bearer
+X-Content-Type-Options: nosniff
+X-Frame-Options: DENY
+```
+
+`/health` gav 401 med `curl -I`: den skickar HEAD, och API:t har bara gjort `GET /health` anonym. HEAD hamnar i fallback-policyn, som kräver inloggning.
+
+**Headers efter:**
+
+Först gick det inte: `git pull` på servern gav `Could not resolve host: github.com`. VM:en nådde internet (`ping 1.1.1.1` svarade) men Hyper-V:s DNS svarade inte, och omstart av `systemd-resolved` hjälpte inte. Jag pekade tillfälligt om DNS med `sudo resolvectl dns eth0 1.1.1.1 9.9.9.9` (gäller tills VM:en startas om), körde `git pull`, sedan `caddy validate` och `caddy reload`. Lärdom: `validate` och `reload` gick igenom även innan, men på den gamla filen. Kontrollera alltid att ändringen faktiskt har kommit (`git log -1`) innan du tror att den gäller. Utan DNS kunde timern inte heller hämta något.
+
+```text
+PS> curl.exe -sI http://10.97.0.254/
+HTTP/1.1 200 OK
+Content-Type: text/html
+X-Content-Type-Options: nosniff
+X-Frame-Options: DENY
+
+PS> curl.exe -s -D - -o NUL http://10.97.0.254/health
+HTTP/1.1 200 OK
+Content-Type: application/json; charset=utf-8
+Cross-Origin-Resource-Policy: same-origin
+Referrer-Policy: no-referrer
+X-Content-Type-Options: nosniff
+X-Frame-Options: DENY
+```
+
+| Header | Före | Efter |
+|---|---|---|
+| `Server` på `/` | `nginx/1.30.6` | borta |
+| `Server` på `/health` | `Kestrel` | borta |
+| `Via` | `1.1 Caddy` | borta |
+| `X-Content-Type-Options` på `/` | saknas | `nosniff` |
+| `X-Frame-Options` på `/` | saknas | `DENY` |
+
+Varför: en angripare ska inte få veta vilken programvara och version som svarar, och säkerhetsheaders ska gälla alla svar, inte bara API:ts.
+
+**Kontroller från vecka 3–4 mot servern:**
+
+```text
+PS> curl.exe -s -o NUL -w "%{http_code}  utan token: /api/todos`n" http://10.97.0.254/api/todos
+401  utan token: /api/todos
+PS> curl.exe -s -o NUL -w "%{http_code}  fel token: /api/auth/me`n" -H "Authorization: Bearer fel.token.har" http://10.97.0.254/api/auth/me
+401  fel token: /api/auth/me
+PS> curl.exe -s -o NUL -w "%{http_code}  okand sida: /api/finns-inte`n" http://10.97.0.254/api/finns-inte
+401  okand sida: /api/finns-inte
+```
+
+Samma svar som lokalt i vecka 3–4: skyddet följer med appen till servern. Även en sida som inte finns ger 401 och inte 404. Fallback-policyn kräver inloggning först, så en anonym besökare får inte veta vilka adresser som finns.
+
+**Automatiska säkerhetsuppdateringar:**
+
+```text
+ubuntu@starter-server:~$ systemctl is-enabled unattended-upgrades && cat /etc/apt/apt.conf.d/20auto-upgrades
+enabled
+APT::Periodic::Update-Package-Lists "1";
+APT::Periodic::Unattended-Upgrade "1";
+ubuntu@starter-server:~$ sudo unattended-upgrade --dry-run --debug 2>&1 | grep -E "Packages that will be upgraded|No packages found"
+No packages found that can be upgraded unattended and no pending auto-removals
+```
+
+Påslaget: paketlistan uppdateras och säkerhetsuppdateringar installeras varje dag. Just nu finns inget att installera. Det gäller bara Ubuntus paket (OpenSSH, kärnan, Docker från Ubuntus källor). Images för databasen, Redis och Caddy uppdateras inte av det; de behöver en ny tagg i compose och en ny `pull`.
+
+## Övning 13 (VG): Databasen genom en SSH-tunnel
+
+Databasen publiceras bara på serverns loopback ([#49](https://github.com/Burra17/Nemo-Test-Repo/pull/49)):
+
+```yaml
+  db:
+    ports:
+      - "127.0.0.1:1433:1433"
+```
+
+`127.0.0.1:` först är hela poängen. Utan det blir det fällan från Övning 4 och 11: porten öppen mot alla, förbi ufw.
+
+**Servern lyssnar bara lokalt:**
+
+```text
+ubuntu@starter-server:~$ sudo ss -tlnp | grep 1433
+LISTEN 0      4096       127.0.0.1:1433      0.0.0.0:*    users:(("docker-proxy",pid=210813,fd=8))
+
+PS> nmap -Pn -sT --unprivileged -p 1433 10.97.0.254
+PORT     STATE    SERVICE
+1433/tcp filtered ms-sql-s
+```
+
+På servern lyssnar porten bara på `127.0.0.1`, och utifrån svarar den inte.
+
+**Tunneln från min dator** (eget PowerShell-fönster, står öppet tills Ctrl+C):
+
+```powershell
+ssh -N -L 14333:127.0.0.1:1433 ubuntu@10.97.0.254
+```
+
+Port 14333 på min dator skickas genom SSH till `127.0.0.1:1433` på servern. Jag valde 14333 eftersom min dator har en egen SQL Server. I SSMS: Server name `127.0.0.1,14333`, SQL Server Authentication med `sa` (lösenordet från `.env` på servern, inte sparat i SSMS), Trust Server Certificate.
+
+Resultat: SSMS visar databasen `Starter` med tabellerna `AspNetUsers`, `AspNetRoles`, `RefreshTokens`, `Teams` och `Todos`. `SELECT TOP (1000) ... FROM AspNetUsers` gav 2 rader: `andre2@salj.test` och `andre@salj.test`, med `PasswordHash` som Identity-hashar, inte lösenord i klartext. Statusraden visar `127.0.0.1,14333 (17.0 RTM) | sa | Starter`.
+
+Felsökning på vägen: SSMS gav först fel 1225 ("anslutningen nekades"). Tunneln var igång och `sqlcmd -S 127.0.0.1,14333` med ett medvetet fel lösenord gav `Login failed for user 'sa'`, alltså nådde vi SQL Server i VM:en. Felet var att SSMS använde den markerade gamla anslutningen `localhost,1433` i historiken.
+
+**Varför tunnel och inte öppen port?**
+
+En öppen 1433 kan hela internet försöka logga in på. `sa` är ett känt användarnamn, så bara lösenordet skyddar, och robotar gissar dygnet runt. Med tunneln måste man först förbi SSH, där bara min nyckel släpps in (lösenordsinloggning är avstängd). Databasen syns inte ens utifrån, och allt i tunneln är krypterat. När jag stänger tunneln med Ctrl+C finns ingen väg in alls.
+
+**Vad händer om någon glömmer `127.0.0.1:` och skriver `"1433:1433"`?** Docker publicerar då porten på alla nätverkskort och lägger egna regler förbi ufw, precis som Redis-fällan i Övning 11. Databasen blir nåbar från hela nätet. Därför skannar jag med nmap efter varje ändring av `ports:`.
 
