@@ -2,6 +2,16 @@
 #   Spår A: ett domännamn, t.ex. sara-demo.duckdns.org  -> Caddy ordnar HTTPS själv
 #   Spår B: :80                                         -> bara HTTP, tunneln står för HTTPS
 {$SITE_ADDRESS} {
+	# Säkerhetsheaders på alla svar, både från api och web.
+	# Spår B: ingen Strict-Transport-Security, eftersom sidan bara går över HTTP fram till tunneln.
+	header {
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		# Avslöja inte vilken programvara och version som svarar (nginx/1.30.6, Kestrel, Caddy)
+		-Server
+		-Via
+	}
+
 	# API:t och hälsokontrollen går till api-containern
 	handle /api/* {
 		reverse_proxy api:8080
